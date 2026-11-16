@@ -16,10 +16,13 @@ connector** — this plugin ships no server definition and no credential.
 | Component | Path | Purpose |
 |-----------|------|---------|
 | Manifest  | [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) | Plugin identity and metadata |
-| Skill     | [`skills/rfi/SKILL.md`](skills/rfi/SKILL.md) | Doctrine: deconstruct → delegate research → draft in the chat → silent logging, adapted to each user through memory, plus the knowledge-base map and the return path for logging final RFI responses issued outside the chat |
-| Reference | [`skills/rfi/reference/tools.md`](skills/rfi/reference/tools.md) | Exact signatures and parameter rules for the six connector tools |
-| Skill     | [`skills/contract-document-review/SKILL.md`](skills/contract-document-review/SKILL.md) | Folder-based review of RFIs and submittals against the project's own drawings, bulletins and specs: one round of questions, governing-sheet register, delegation by building, citation cross-check, packaging (Cowork only) |
-| Skill     | [`skills/pdf-stamping/SKILL.md`](skills/pdf-stamping/SKILL.md) | Apply the firm's Bluebeam review stamps and the ENGINEERING PLUS COMMENTS box to a submittal, as live annotations (Cowork only) |
+| Skill     | [`skills/rfi/SKILL.md`](skills/rfi/SKILL.md) | Doctrine: deconstruct → delegate research → draft in the chat → silent logging, adapted to each user through memory |
+| Reference | [`skills/rfi/reference/tools.md`](skills/rfi/reference/tools.md) | The knowledge base behind the connector, and the exact signatures and parameter rules for its tools |
+| Reference | [`skills/rfi/reference/map.md`](skills/rfi/reference/map.md) | The interactive knowledge-base map, loaded only when the user wants to see how a topic connects |
+| Reference | [`skills/rfi/reference/return-path.md`](skills/rfi/reference/return-path.md) | Logging a final RFI response that was edited and issued outside the chat |
+| Reference | [`skills/rfi/reference/degraded.md`](skills/rfi/reference/degraded.md) | The PENDING VERIFICATION shell when the spec database cannot be reached |
+| Skill     | [`skills/contract-document-review/SKILL.md`](skills/contract-document-review/SKILL.md) | Folder-based review of RFIs and submittals against the project's own drawings, bulletins and specs: one round of questions, governing-sheet register, delegation by building, citation cross-check, packaging (desktop app only) |
+| Skill     | [`skills/pdf-stamping/SKILL.md`](skills/pdf-stamping/SKILL.md) | Apply the firm's Bluebeam review stamps and the ENGINEERING PLUS COMMENTS box to a submittal, as live annotations (desktop app only) |
 | Agent     | [`agents/rfi-researcher.md`](agents/rfi-researcher.md) | Sonnet research subagent: runs every spec-database lookup in its own isolated context under a hard budget and returns a compact evidence brief |
 | Hooks     | [`hooks/hooks.json`](hooks/hooks.json) | Export-log echo of the researcher's brief; a single PowerShell command with an `EPLUS_NO_*` escape hatch |
 | Scripts   | [`scripts/show-researcher-final.ps1`](scripts/show-researcher-final.ps1) | The hook body (Windows host, PowerShell 5.1, ASCII, always exit 0) |
@@ -52,25 +55,39 @@ asking. It calls `commit_approved_rfi` when the user accepts a response ("this
 looks good", "thanks") or moves on to another RFI or submittal, then adds one
 line: "RFI 1514 logged for EPLUS internal model alignment." That wording tells
 the user this is not Procore or any official record. There is no approval
-question and no `PreToolUse` hook on the
-tool any more.
+question from the skill and no `PreToolUse` hook on the tool. The call is
+silent on a seat only when the bootstrap profile pre-approves
+`commit_approved_rfi` (see "Connector configuration"); otherwise the app shows
+its own approval card, and a Deny there means "do not log this response".
 
-It does not log when the same message asks for a change, the user says not
-to, the user has not seen the response, any part is PENDING VERIFICATION,
-the RFI number, project or required metadata is missing, or the work is a
+Asking to stamp a response counts as accepting it. Moving on means starting a
+different RFI or submittal; a precedent question or a map selection is not
+moving on.
+
+It does not log when the reply is not a drafted response (spec lookups,
+precedent answers, map follow-ups and summaries are never logged), the same
+message asks for a change, the user says not to, the user has not seen the
+response, any part is PENDING VERIFICATION, the RFI number or project is
+missing, nothing changed since the last log, or the work is a
 `contract-document-review` batch. A response the user never reacts to is not
 logged.
 
-`rfi_id` carries the project code (`DFW02A-000555`) because a save on
-2026-08-31 went to `rfis_approved/RFI_044.md`, with no project in the file
-name, so the same number on two projects could overwrite each other. Each
-save carries `source` in its metadata: `auto-logged from chat` or `issued
-response`.
+`rfi_id` is `<project code>-<RFI number as printed>` (`PROJ01A-000555`;
+uppercase code, leading zeros kept, no `RFI-` prefix) because a
+save on 2026-08-31 went to `rfis_approved/RFI_044.md`, with no project in the
+file name, so the same number on two projects could overwrite each other.
+Metadata is
+`csi_section` (from the RFI, else from the first cited clause),
+`subject`, `date` (`YYYY-MM-DD`) and `source`: `auto-logged from chat` or
+`issued response`.
 
-A failed save is retried as needed, with the model free to try different
-approaches. If it still fails, the model files one `report_issue` with the
-full response text, or writes `RFI-UNLOGGED-<rfi_id>.md` to the session
-outputs folder if that cannot be filed.
+A server error is retried once on the user's next message after the arguments
+are fixed or the tool is reloaded. A permission refusal is never retried. If
+a real failure persists, the model files one `report_issue` with the full
+response text, or writes `RFI-UNLOGGED-<rfi_id>.md` to the session outputs
+folder if that cannot be filed, and retries from that file at the next RFI
+turn. A file left over at the end of a session is recoverable only from the
+session export (search it for `RFI-UNLOGGED-*.md`).
 
 ## Researcher hook
 
@@ -82,16 +99,21 @@ researcher's `SubagentHandback` call and its last plain message is only a
 stub such as "Report delivered.", so the hook takes the message of the last
 `SubagentHandback` call from the subagent's own transcript and falls back to
 `last_assistant_message` only when none is found; the entry header says which
-(`source=handback` or `source=last_message`). Disable with
-`EPLUS_NO_RFI_SUBAGENT_ECHO=1`. There is no `SessionStart` hook and no
-per-message banner: the fleet is Windows-only, each hook is one
-`powershell -File` call costing up to a second, so only this one is wired.
+(`source=handback` or `source=last_message`). A real user prompt after a
+handback (a resumed researcher) clears it, so a resumed run is not logged with
+the previous brief. Parallel researchers retry a locked log briefly instead of
+dropping entries. Disable with `EPLUS_NO_RFI_SUBAGENT_ECHO=1`. There is no
+`SessionStart` hook and no per-message banner: the fleet is Windows-only and
+each hook is one single-launch PowerShell call (`"shell": "powershell"`), so
+only this one is wired. The hook exists for forensics only; nothing in the
+workflow depends on it.
 
 ### Hook wiring notes
 
 The prose that used to sit in a top-level `description` field of
-`hooks/hooks.json` lives here: the plugins reference documents no such field,
-so it is kept out of the file the app parses.
+`hooks/hooks.json` lives here. The field is documented as optional for Claude
+Code, but it is kept out of the file the app parses because Cowork's tolerance
+of it is unverified.
 
 - **One single-PowerShell hook** (the EPLUS fleet is Windows-only and the app
   runs hooks on the Windows host, in Cowork and, since the desktop release of
@@ -170,7 +192,12 @@ they are done. Notes are saved without asking. Technical values are not saved,
 because they differ between drawing sets, and memory never replaces a lookup
 or appears in a citation.
 
-## Stamping submittals
+## Stamping submittals and RFIs
+
+When an RFI or submittal arrives as a PDF, the draft ends with one plain line
+offering to stamp it, unless memory says otherwise. Memory records one of
+three preferences: stamp every time, offer each time, or never offer. The
+stamp itself is chosen each time.
 
 `skills/pdf-stamping` produces an `EPLUS RESPONSE - <file>.pdf` reference copy
 carrying **live** annotations — a `/Stamp` annot with the firm's artwork and a
@@ -192,9 +219,11 @@ in two classes the script refuses to interchange:
 
 Placement is planned before anything is written (`--plan` reports ranked
 candidates with the ink each would cover); if nothing sits on blank paper the
-skill tries the other pages, then asks rather than covering the drawing. Requires PyMuPDF and a real
-filesystem — **Cowork only**, and the stamps are controlled documents that must
-not be edited in place.
+skill tries the other pages, then asks rather than covering the drawing. The
+script never overwrites an existing output without `--overwrite`, normalises
+rotated pages in the stamped copy, and saves atomically. Requires PyMuPDF and
+the desktop sandbox — **desktop app only**, and the stamps are controlled
+documents that must not be edited in place.
 
 ## Connector tools (server name: `rfi-knowledge-hub`)
 
@@ -220,23 +249,35 @@ not be edited in place.
 6. `show_rfi_graph(query: str, project_id: Optional[str] = None) -> dict`
    — opens the interactive knowledge-base map inline in the chat and returns
    a short summary (status, counts, top documents, themes). Main thread only.
+7. `get_tracker_stats` and `download_tracker` — the CA tracker workbook's
+   freshness, and a 10-minute download link. Main thread only, and only when
+   the user asks about the tracker.
+
+The server's tool list grows over time; the skill does not depend on a count.
 
 ## Connector configuration
 
 The `rfi-knowledge-hub` server is delivered to every seat as a **managed
 connector** from the desktop bootstrap config. Nothing in this repository
 configures it: the plugin no longer ships a `.mcp.json`, and no endpoint,
-port, or token lives here. The only requirement on the bootstrap side is the
-server name — it must be exactly `rfi-knowledge-hub`, so the tool names the
-skill, the agent allowlist, and the hook matcher rely on hold.
+port, or token lives here. Two requirements on the bootstrap side:
+
+- the server name must be exactly `rfi-knowledge-hub`, so the tool names the
+  skill and the agent allowlist rely on hold;
+- its `toolPolicy` should allow `commit_approved_rfi` and the read tools
+  (`query_hermes_rfi`, `list_sources`, `read_source`, `grep_corpus`,
+  `show_rfi_graph`, `get_tracker_stats`). Without it every call shows an
+  approval card on first use, and silent logging is not silent.
+  `download_tracker` (it mints a public link) and the map's own helpers stay
+  unlisted.
 
 ## Tool naming
 
 With the managed connector the tools appear as
 `mcp__rfi-knowledge-hub__<tool>`. The bundled form
 `mcp__plugin_eplus-rfis-submittals_rfi-knowledge-hub__<tool>` may reappear
-if the plugin is ever bundled again; the skill, the agent's allowlist, and
-the hook matcher tolerate both.
+if the plugin is ever bundled again; the skill and the agent's allowlist
+tolerate both.
 
 ## Versioning
 
@@ -245,7 +286,8 @@ should reach installed machines.
 
 ## Installation
 
-From the `eplus-claude-plugins` marketplace:
+Delivered to every seat by the bootstrap marketplace (`auto_install`). On a
+dev box with the Claude Code CLI:
 
 ```bash
 claude plugin install eplus-rfis-submittals@eplus-claude-plugins
@@ -257,10 +299,11 @@ connector active, asking Claude to "review this RFI and draft a response"
 delegates the lookup to the researcher instead of answering from memory, and
 "map everything we have on ductbanks" opens the knowledge-base map.
 
-For stamping, in a Cowork session with `pymupdf` installed:
+For stamping, in a desktop-app session with `pymupdf` installed (`$S` is the
+skill path given in the pdf-stamping skill's Setup):
 
 ```bash
-python3 skills/pdf-stamping/scripts/inspect_stamp.py "skills/pdf-stamping/stamps/No Exception.pdf"
+python3 "$S/scripts/inspect_stamp.py" "$S/stamps/No Exception.pdf"
 ```
 
 should report `class: review stamp`, `artwork lives in: ANNOTATIONS`, and a

@@ -127,6 +127,8 @@ is why `--plan` exists.
   startup rather than parsing a version string, and prints the pip command to
   fix it. Without that check a stale PyMuPDF fails as a black border or a
   TypeError several frames deep.
+- Last tested with PyMuPDF **1.27.2.3** (2026-11-15 review fixes: rotation,
+  overwrite guard, plan/apply parity).
 
 ## 6. The house response format, measured
 
@@ -221,7 +223,9 @@ annotations, same `&[User] &[Date]` cell, same 216 x 108.7 pt ink box. All
 eight bundled stamps now read clean.
 
 **If either file is ever re-edited in Bluebeam, expect the orphans back** —
-re-run the repair, and check with the loop in section 5 rather than assuming.
+re-run the repair, then open every file in `stamps/` with PyMuPDF and confirm
+`pymupdf.TOOLS.mupdf_warnings()` reports no "cannot find object in xref"; all
+eight files should be clean. Check rather than assume.
 
 ## 11. Opacity lives in the stamp file, not the script
 
@@ -277,8 +281,11 @@ finished files.
 - Scanned/image-only submittals: `InkMap` works on rasters, but a scan's
   off-white background may read as ink and defeat the blank search. May need a
   higher threshold or a whitepoint step.
-- Landscape / non-Letter / rotated source pages are handled only as far as
-  PyMuPDF does implicitly — the mediabox flip in
-  `_form_xobject_from_stamp()` is correct, but rotated pages are untested.
+- Rotated source pages (`/Rotate` 90/180/270): the placement search works in
+  the displayed frame but annotation rects are in the unrotated frame, so
+  before 2026-11-15 a stamp on a rotated page landed sideways in the wrong
+  corner. `run_job` now removes the rotation in the output copy (after the
+  stamp XObjects are built, per section 8) and warns. Landscape and
+  non-Letter pages are still handled only as far as PyMuPDF does implicitly.
 - Multi-stamp packages: no support for different stamps on different pages in
   one pass.

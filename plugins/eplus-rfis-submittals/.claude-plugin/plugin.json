@@ -1,10 +1,11 @@
 {
   "name": "eplus-rfis-submittals",
-  "version": "0.4.8",
-  "description": "Draft spec-backed RFI responses, review submittals against a project's drawings, bulletins and specs, stamp them with the firm's Bluebeam review stamps, and log the responses you accept to the EPLUS knowledge base.",
+  "version": "0.5.0",
+  "description": "Draft spec-backed RFI and submittal responses, review submittals against a project's drawings, bulletins and specs, map how a topic connects across the EPLUS knowledge base, stamp PDFs with the firm's Bluebeam review stamps, and log accepted responses for EPLUS internal model alignment.",
   "keywords": [
-    "mcp",
+    "rfi",
     "submittals",
+    "contract-documents",
     "bluebeam",
     "stamping"
   ],

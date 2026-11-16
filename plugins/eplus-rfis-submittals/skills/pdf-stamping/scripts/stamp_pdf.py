@@ -39,6 +39,12 @@ Usage:
   # many submittals in one process, one JSON result line per job
   python3 stamp_pdf.py --batch manifest.json [--plan] [--skip-existing]
 
+An existing output is never replaced silently: add --overwrite (manifest key
+"overwrite": true) for a copy this session produced, or once the user has said
+hand edits in it can be discarded.
+Rotated pages (/Rotate 90/180/270) are normalised to 0 in the output copy so
+the stamp lands upright where the plan said; a warning names each page.
+
 Stamps are read from ../stamps relative to this script unless --stamps-dir
 is given.
 """
@@ -213,10 +219,36 @@ class InkMap:
 # --------------------------------------------------------------------------
 # stamp loading
 # --------------------------------------------------------------------------
+# Typographic punctuation that word processors and phones substitute for the
+# ASCII forms ("O’Brien"). The token font cannot draw them, but the ASCII
+# equivalent is what the user meant, so map them instead of refusing the name.
+_PLAIN_PUNCT = {0x2018: "'", 0x2019: "'", 0x201A: "'", 0x201B: "'",
+                0x201C: '"', 0x201D: '"', 0x201E: '"', 0x2010: "-",
+                0x2011: "-", 0x2013: "-", 0x2014: "-", 0x2212: "-"}
+
+
+def plain_token_text(text: str | None) -> str | None:
+    """Replace typographic quotes and dashes with their ASCII forms."""
+    return text.translate(_PLAIN_PUNCT) if text else text
+
+
+def undrawable_token_chars(text: str) -> list:
+    """Characters the reviewer/date cell font (base-14 'hebo') cannot draw."""
+    return sorted({c for c in (text or "") if ord(c) > 255})
+
+
 def load_stamp(path: str, tokens: dict[str, str] | None = None) -> pymupdf.Document:
     """Open a Bluebeam stamp PDF, substitute &[Token] fields, flatten to content."""
-    doc = pymupdf.open(path)
     tokens = tokens or {}
+    # The token cell is drawn in base-14 Helvetica-Bold, which has no glyphs
+    # past Latin-1: anything else bakes in as '?' with no error.
+    for value in tokens.values():
+        bad = undrawable_token_chars(value)
+        if bad:
+            raise SystemExit("reviewer/date text %r has characters the stamp font "
+                             "cannot draw (%s); give the name in plain Latin "
+                             "letters" % (value, " ".join(bad)))
+    doc = pymupdf.open(path)
     pending = []
 
     page = doc[0]
@@ -403,29 +435,67 @@ def _rich_html(text: str) -> str:
     return "<div>" + body + "</div>"
 
 
-_TM_RE = re.compile(rb"1 0 0 -1 [-\d.]+ ([-\d.]+) Tm")
+_NUM = rb"[-+]?(?:\d+\.?\d*|\.\d+)"
+# Text-positioning and text-showing operators in a FreeText appearance stream.
+_TEXT_OP_RE = re.compile(
+    rb"(?P<tm>(?:" + _NUM + rb"\s+){6})Tm\b"
+    rb"|(?P<td>(?:" + _NUM + rb"\s+){2})T[dD]\b"
+    rb"|(?P<tl>" + _NUM + rb")\s+TL\b"
+    rb"|(?P<tstar>T\*)"
+    rb"|(?P<show>TJ|Tj|')(?![A-Za-z])")
 
 
-def verify_comment_fit(annot: pymupdf.Annot) -> bool:
+def _comment_baselines(stream: bytes) -> list:
+    """Distinct baselines (pt down from the box top) of every shown text run.
+
+    PyMuPDF's rich-text layout writes a Tm per line, but also Td steps, and a
+    separate Tm + TJ per font run when a line falls back to another font (CJK,
+    a BOM, symbols). Tracking the text line matrix through Tm/Td/T* and taking
+    the distinct y of every TJ/Tj counts LINES, not runs.
+    """
+    d = f = None
+    leading = 0.0
+    seen = set()
+    for m in _TEXT_OP_RE.finditer(stream):
+        if m.group("tm"):
+            nums = [float(v) for v in m.group("tm").split()]
+            d, f = nums[3], nums[5]
+        elif m.group("td"):
+            if f is not None:
+                ty = float(m.group("td").split()[1])
+                f += ty * d
+        elif m.group("tl"):
+            leading = float(m.group("tl"))
+        elif m.group("tstar"):
+            if f is not None:
+                f += -leading * d
+        elif m.group("show") and f is not None:
+            seen.add(round(f, 1))
+    return sorted(seen)
+
+
+def verify_comment_fit(annot: pymupdf.Annot):
     """True if every laid-out line of the box clears its bottom edge.
+
+    Returns None when the appearance stream cannot be parsed -- the caller must
+    then say the fit is unverified rather than assume it is fine.
 
     Reads the appearance stream rather than the rendered pixels: text sits only
     a couple of points above the border, so a raster probe cannot separate the
-    last legitimate line from an overflowing one. The stream is unambiguous --
-    one TJ per line, first baseline in the Tm, `leading` between them.
+    last legitimate line from an overflowing one. The stream is unambiguous
+    once the text position is tracked through every Tm/Td: the lowest baseline
+    plus the descent must clear the bottom margin.
     """
     doc = annot.parent.parent
     ap = doc.xref_get_key(annot.xref, "AP/N")
     if ap[0] != "xref":
-        return True
-    stream = doc.xref_stream(int(ap[1].split()[0]))
-    m = _TM_RE.search(stream)
-    lines = stream.count(b"TJ")
-    if not m or not lines:
-        return True
-    last_baseline = float(m.group(1)) + (lines - 1) * COMMENT_LEADING
+        return None
+    stream = doc.xref_stream(int(ap[1].split()[0])) or b""
+    baselines = _comment_baselines(stream)
+    if not baselines:
+        return None
     descent = COMMENT_FONTSIZE * 0.25
-    return last_baseline + descent <= annot.rect.height - COMMENT_MARGIN
+    return baselines[-1] + descent <= annot.rect.height - COMMENT_MARGIN
 
 
 def _rich_content(text: str, color: str = DEFAULT_COMMENT_COLOR) -> str:
@@ -542,48 +612,103 @@ def find_blank(inkmap: InkMap, page_rect: pymupdf.Rect, w: float, h: float,
     return None
 
 
+def block_height(stamp_w: float, stamp_aspect: float, comments: str | None) -> float:
+    """Height of the stamp + comment block at a given stamp width.
+
+    Not linear in the width: a narrower comment box wraps to more lines, so a
+    smaller stamp can make the whole block taller.
+    """
+    h = stamp_w * stamp_aspect
+    if comments:
+        h += HOUSE_GAP + comment_box_height(comments, stamp_w)
+    return h
+
+
+def block_fits_page(page_rect: pymupdf.Rect, w: float, h: float,
+                    margin: float = HOUSE_MARGIN) -> bool:
+    """Whether a w x h block anchored at the house margin stays on the page."""
+    return (w <= page_rect.width - margin + 0.01
+            and h <= page_rect.height - margin + 0.01)
+
+
+def rect_on_page(page_rect: pymupdf.Rect, r: pymupdf.Rect) -> bool:
+    eps = 0.01
+    return (r.x0 >= page_rect.x0 - eps and r.y0 >= page_rect.y0 - eps
+            and r.x1 <= page_rect.x1 + eps and r.y1 <= page_rect.y1 + eps)
+
+
 def plan_placement(page: pymupdf.Page, block_w: float, block_h: float,
-                   scales=(1.0, 0.85, 0.7)) -> dict:
+                   scales=(1.0, 0.85, 0.7), stamp_aspect: float | None = None,
+                   comments: str | None = None, stamp_scale: float = 1.0) -> dict:
     """Evaluate where the stamp+comment block can go. Never writes anything.
 
     Returns a dict with a ranked candidate list. A candidate is `clean` when it
-    sits entirely on blank paper. When nothing is clean the caller must ASK the
-    user before covering content -- see SKILL.md.
+    sits entirely on blank paper and entirely on the page. When nothing is
+    clean the caller must ASK the user before covering content -- see SKILL.md.
+
+    With `stamp_aspect` (stamp height / width) the block height is recomputed
+    for every scale exactly as the real run will compute it, comment re-wrap
+    included; `stamp_scale` is the --stamp-scale the block was sized with, so
+    each candidate can report the absolute value to pass back. Without it the
+    block is scaled linearly (the pre-2026-11 behaviour, kept for importers).
     """
     inkmap = InkMap(page)
     page_rect = page.rect
     px_per_pt = inkmap.scale ** 2
-    candidates = []
 
-    for scale in scales:
-        w, h = block_w * scale, block_h * scale
-        if w > page_rect.width or h > page_rect.height:
+    sizes = []
+    for f in scales:
+        if stamp_aspect:
+            w = block_w * f
+            h = block_height(w, stamp_aspect, comments)
+        else:
+            w, h = block_w * f, block_h * f
+        sizes.append((f, w, h))
+    # A smaller scale is only offered if the real block is actually shorter.
+    ref_h = next((h for f, _, h in sizes if f == 1.0), None)
+    dropped = [f for f, _, h in sizes
+               if ref_h is not None and f < 1.0 and h >= ref_h - 0.05]
+
+    candidates = []
+    for f, w, h in sizes:
+        if f in dropped:
             continue
+        extra = {"stamp_scale": round(stamp_scale * f, 4),
+                 "block_size": [round(w, 1), round(h, 1)]}
+        if comments and stamp_aspect:
+            extra["comment_lines"] = len(comment_lines(comments, w))
         for bias in ("top", "bottom"):
             blank = find_blank(inkmap, page_rect, w, h, bias=bias)
             if blank is not None:
-                candidates.append({
-                    "anchor": "auto-blank:" + bias, "scale": scale,
-                    "rect": [round(v, 1) for v in blank],
-                    "clean": True, "covers_ink_pct": 0.0,
-                })
+                c = {"anchor": "auto-blank:" + bias, "scale": f,
+                     "rect": [round(v, 1) for v in blank],
+                     "clean": True, "covers_ink_pct": 0.0, "off_page": False}
+                c.update(extra)
+                candidates.append(c)
         for anchor in ANCHORS:
             r = anchor_rect(page_rect, w, h, anchor)
             covered = inkmap.count(r)
-            candidates.append({
-                "anchor": anchor, "scale": scale,
-                "rect": [round(v, 1) for v in r],
-                "clean": covered == 0,
-                "covers_ink_pct": round(100.0 * covered / max(1.0, w * h * px_per_pt), 2),
-            })
+            off = not rect_on_page(page_rect, r)
+            c = {"anchor": anchor, "scale": f,
+                 "rect": [round(v, 1) for v in r],
+                 # InkMap clamps to the raster, so the part past the page edge
+                 # reads as blank paper; an off-page block is never clean.
+                 "clean": covered == 0 and not off,
+                 "covers_ink_pct": round(100.0 * covered / max(1.0, w * h * px_per_pt), 2),
+                 "off_page": off}
+            c.update(extra)
+            candidates.append(c)
 
-    # clean first, then least ink covered, then largest scale.
-    candidates.sort(key=lambda c: (not c["clean"], c["covers_ink_pct"], -c["scale"]))
+    # on-page first, then clean, then least ink covered, then largest scale.
+    candidates.sort(key=lambda c: (c["off_page"], not c["clean"],
+                                   c["covers_ink_pct"], -c["scale"]))
     return {
         "page_size": [round(page_rect.width, 1), round(page_rect.height, 1)],
         "block_size": [round(block_w, 1), round(block_h, 1)],
         "page_ink_pct": round(100.0 * inkmap.total / max(1, inkmap.W * inkmap.H), 2),
         "clean_placement_exists": any(c["clean"] for c in candidates),
+        "fits_page": any(not c["off_page"] for c in candidates),
+        "dropped_scales": dropped,
         "candidates": candidates[:8],
     }
 
@@ -622,6 +747,7 @@ JOB_DEFAULTS = {
     "comment_fill": "white",
     "comment_color": DEFAULT_COMMENT_COLOR,
     "allow_overlap": False,
+    "overwrite": False,
     "reviewer": None,
     "date": None,
     "prefix": "EPLUS RESPONSE - ",
@@ -632,12 +758,50 @@ JOB_DEFAULTS = {
 
 def _read_comments(job: dict) -> str | None:
     if job["comments_file"]:
-        with open(job["comments_file"], encoding="utf-8") as fh:
-            return fh.read().rstrip("\n")
-    return job["comments"]
+        try:
+            # utf-8-sig: Notepad and PowerShell write a BOM, which would
+            # otherwise land in the box as a stray glyph.
+            with open(job["comments_file"], encoding="utf-8-sig") as fh:
+                return fh.read().rstrip("\n")
+        except OSError as exc:
+            raise JobError("cannot read comments file %s: %s"
+                           % (job["comments_file"], exc.strerror or exc))
+        except UnicodeDecodeError:
+            raise JobError("comments file %s is not UTF-8 text; save it as "
+                           "UTF-8 and re-run" % job["comments_file"])
+    text = job["comments"]
+    if text and text.startswith("\ufeff"):
+        text = text[1:]
+    return text
+
+
+# A drive-letter path ("C:\..." or "C:/...") seen by a script running on Linux.
+_WIN_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_ON_POSIX = os.name != "nt"
+_PATH_KEYS = ("input", "comments_file", "out", "out_dir", "stamps_dir")
+
+
+def _check_host_paths(job: dict, where: str = "") -> None:
+    """Refuse Windows paths when the script runs in the Linux sandbox.
+
+    On Linux os.path.isabs("C:\\x.pdf") is False, so such a path would be
+    joined under the cwd or the manifest folder and the output saved under a
+    junk name like 'C:\\Users\\...pdf' while the run reports success.
+    """
+    if not _ON_POSIX:
+        return
+    for k in _PATH_KEYS:
+        v = job.get(k)
+        if isinstance(v, str) and _WIN_PATH_RE.match(v):
+            raise JobError("%s%s is a Windows path (%s) but this script runs in "
+                           "the Linux sandbox; use the /sessions/... path the "
+                           "shell sees" % (where, k.replace("_", "-"), v))
 
 
 def _stamp_path(stamps_dir: str, name: str) -> str:
+    if not os.path.isdir(stamps_dir):
+        raise JobError("stamps folder %s does not exist; omit --stamps-dir to "
+                       "use the skill's bundled stamps" % stamps_dir)
     path = os.path.join(stamps_dir, name + ".pdf")
     if not os.path.exists(path):
         available = sorted(f[:-4] for f in os.listdir(stamps_dir)
@@ -679,6 +843,119 @@ def _output_path(job: dict) -> str:
     return os.path.join(out_dir, job["prefix"] + base)
 
 
+def _same_file(a: str, b: str) -> bool:
+    """Path equality that survives case and link differences (NTFS, mounts)."""
+    if os.path.abspath(a) == os.path.abspath(b):
+        return True
+    try:
+        return (os.path.exists(a) and os.path.exists(b)
+                and os.path.samefile(a, b))
+    except OSError:
+        return False
+
+
+def _check_output(job: dict, out: str) -> bool:
+    """Refusals about the output path, before any work. True if it exists."""
+    if _same_file(out, job["input"]):
+        raise JobError("refusing to overwrite the original submittal")
+    folder = os.path.dirname(os.path.abspath(out))
+    if not os.path.isdir(folder):
+        raise JobError("output folder %s does not exist" % folder)
+    exists = os.path.exists(out)
+    if exists and not job["overwrite"]:
+        raise JobError("%s already exists -- if this session produced it, re-run "
+                       "with --overwrite; if it may carry hand edits made in "
+                       "Bluebeam, ask the user first" % out)
+    return exists
+
+
+def _open_input(path: str) -> pymupdf.Document:
+    if not os.path.isfile(path):
+        raise JobError("input PDF %s not found" % path)
+    try:
+        doc = pymupdf.open(path)
+    except Exception as exc:
+        raise JobError("cannot open %s as a PDF (%s: %s); ask the user for a "
+                       "readable copy" % (path, type(exc).__name__, exc))
+    if not doc.is_pdf:
+        doc.close()
+        raise JobError("%s is not a PDF" % path)
+    if doc.needs_pass:
+        doc.close()
+        raise JobError("%s is password-protected; ask the user for an unlocked "
+                       "copy" % path)
+    return doc
+
+
+def _save_atomic(doc: pymupdf.Document, out: str) -> None:
+    """Save to OUT.part, then rename over OUT.
+
+    A save killed part-way (shell timeout) leaves only the .part file, so an
+    existing OUT always means a complete file and --skip-existing can trust it.
+    """
+    part = out + ".part"
+    try:
+        if os.path.exists(part):
+            os.remove(part)
+        doc.save(part, garbage=3, deflate=True)
+        os.replace(part, out)
+    except Exception as exc:
+        try:
+            if os.path.exists(part):
+                os.remove(part)
+        except OSError:
+            pass
+        if (isinstance(exc, PermissionError) or "Permission denied" in str(exc)
+                or getattr(exc, "winerror", None) in (5, 32, 33)):
+            raise JobError("cannot write %s: permission denied -- the file may be "
+                           "open in Bluebeam or another viewer; ask the user to "
+                           "close it, then re-run" % out)
+        raise JobError("could not save %s (%s: %s)" % (out, type(exc).__name__, exc))
+
+
+def _page_list(pages: list) -> str:
+    return ("page %d" % pages[0] if len(pages) == 1
+            else "pages " + ", ".join(str(p) for p in pages))
+
+
+def _normalise_rotation(doc: pymupdf.Document, warnings: list) -> None:
+    """Remove /Rotate from every page of the (in-memory) output copy.
+
+    InkMap, find_blank and anchor_rect work in the displayed frame, while annot
+    rects are written in the unrotated one; on a /Rotate 90 sheet the stamp
+    came out sideways in another corner. remove_rotation() keeps the page
+    looking the same and makes both frames one. Runs AFTER every form XObject
+    is built (LESSONS-LEARNED section 8) and takes fresh page handles.
+    """
+    by_rot, with_annots, with_crop = {}, [], []
+    for page in doc:
+        rot = page.rotation
+        if not rot:
+            continue
+        pno = page.number + 1
+        if page.first_annot is not None:
+            with_annots.append(pno)
+        if max(abs(a - b) for a, b in zip(page.cropbox, page.mediabox)) > 0.5:
+            with_crop.append(pno)
+        try:
+            page.remove_rotation()
+        except Exception as exc:
+            raise JobError("page %d has /Rotate %d and could not be normalised "
+                           "(%s: %s); stamp a copy saved without rotation"
+                           % (pno, rot, type(exc).__name__, exc))
+        by_rot.setdefault(rot, []).append(pno)
+    for rot, pages in sorted(by_rot.items()):
+        warnings.append("%s had /Rotate %d; normalised to 0 in the stamped copy "
+                        "(the sheet looks the same, the original is untouched)"
+                        % (_page_list(pages), rot))
+    if with_annots:
+        warnings.append("%s was rotated and already carried annotations; check "
+                        "them in the render" % _page_list(with_annots))
+    if with_crop:
+        warnings.append("%s was rotated and had a CropBox; the stamped copy shows "
+                        "the full sheet" % _page_list(with_crop))
+
+
 def run_job(job: dict, cache: StampCache, plan: bool = False) -> dict:
     """Stamp one submittal (or plan it). Returns a result dict; raises JobError."""
     if job["stamp"] and job["stamp"] in WATERMARKS:
@@ -697,56 +974,86 @@ def run_job(job: dict, cache: StampCache, plan: bool = False) -> dict:
         raise JobError("pass --comments or --comments-file, not both")
     if (job["comments"] or job["comments_file"]) and not job["stamp"]:
         raise JobError("--comments needs --stamp (the box hangs off the stamp)")
+    for k in ("stamp_scale", "stamp_width", "watermark_scale", "watermark_opacity"):
+        if not job[k] > 0:
+            raise JobError("%s must be greater than 0, got %r"
+                           % (k.replace("_", "-"), job[k]))
+    if job["watermark_opacity"] > 1:
+        raise JobError("watermark-opacity is 0-1, got %r" % job["watermark_opacity"])
+    _check_host_paths(job)
 
     color = parse_color(job["comment_color"])
-    reviewer = job["reviewer"]
-    date = job["date"] or _dt.date.today().strftime("%m/%d/%Y")
+    reviewer = plain_token_text(job["reviewer"])
+    date = plain_token_text(job["date"]) or _dt.date.today().strftime("%m/%d/%Y")
+    for label, value in (("reviewer name", reviewer), ("date", date)):
+        bad = undrawable_token_chars(value)
+        if bad:
+            raise JobError("%s %r has characters the stamp font cannot draw (%s); "
+                           "ask the user for it in plain Latin letters"
+                           % (label, value, " ".join(bad)))
     comments = _read_comments(job)
     result = {"input": job["input"], "warnings": []}
 
-    doc = pymupdf.open(job["input"])
-    try:
-        # ---- geometry of the stamp + comment block -----------------------
-        stamp_rect_size = None
-        block_w = block_h = 0.0
-        if job["stamp"]:
-            _, pbox = cache.get(job["stamps_dir"], job["stamp"],
-                                {"User": reviewer or "", "Date": date})
-            sw = job["stamp_width"] * job["stamp_scale"]
-            sh = sw * pbox.height / pbox.width
-            stamp_rect_size = (sw, sh)
-            block_w, block_h = sw, sh
-            if comments:
-                block_h += HOUSE_GAP + comment_box_height(comments, sw)
-
-        # ---- planning mode -----------------------------------------------
-        if plan:
-            if not job["stamp"]:
-                raise JobError("--plan needs --stamp")
-            if not (1 <= job["stamp_page"] <= doc.page_count):
-                raise JobError("--stamp-page %d out of range (1-%d)"
-                               % (job["stamp_page"], doc.page_count))
-            report = plan_placement(doc[job["stamp_page"] - 1], block_w, block_h)
-            report["stamp"] = job["stamp"]
-            report["stamp_page"] = job["stamp_page"]
-            report["comment_lines"] = (len(comments.split("\n")) if comments else 0)
-            result["plan"] = report
-            return result
-
+    out = None
+    if not plan:
         if job["stamp"] and not reviewer:
             raise JobError("--reviewer is required: the stamp's &[User] cell would "
                            "otherwise ship with the raw Bluebeam token visible")
-
         out = _output_path(job)
-        if os.path.abspath(out) == os.path.abspath(job["input"]):
-            raise JobError("refusing to overwrite the original submittal")
+        if _check_output(job, out):
+            result["replaced"] = True
+            result["warnings"].append("replaced the existing %s (--overwrite)" % out)
 
-        author = reviewer or "Engineering PLUS"
+    doc = _open_input(job["input"])
+    try:
+        if doc.get_sigflags() > 0:
+            result["warnings"].append(
+                "source PDF is digitally signed; the stamped copy will show that "
+                "signature as invalid -- the original is untouched")
+        if job["stamp"] and not (1 <= job["stamp_page"] <= doc.page_count):
+            raise JobError("--stamp-page %d out of range (1-%d)"
+                           % (job["stamp_page"], doc.page_count))
 
-        # ---- watermark, every page, FIRST so the review stamp can't land on it
+        # ---- geometry of the stamp + comment block -----------------------
+        stamp = sbox = None
+        aspect = sw = sh = 0.0
+        block_w = block_h = 0.0
+        if job["stamp"]:
+            if plan:
+                _, sbox = cache.get(job["stamps_dir"], job["stamp"],
+                                    {"User": reviewer or "", "Date": date})
+            else:
+                stamp, sbox = cache.get(job["stamps_dir"], job["stamp"],
+                                        {"User": reviewer, "Date": date})
+                residual = stamp_residual_tokens(stamp)
+                if residual:
+                    raise JobError("stamp still contains unfilled Bluebeam tokens: %s"
+                                   % ", ".join("&[%s]" % t for t in residual))
+            aspect = sbox.height / sbox.width
+            sw = job["stamp_width"] * job["stamp_scale"]
+            sh = sw * aspect
+            block_w, block_h = sw, block_height(sw, aspect, comments)
+
+        # ---- every form XObject BEFORE any Page handle --------------------
+        # insert_pdf/delete_page inside the helper reshuffles the page tree and
+        # orphans live Page objects (LESSONS-LEARNED section 8).
+        wm_xref = wbox = None
         if job["watermark"]:
             wm, wbox = cache.get(job["stamps_dir"], job["watermark"])
             wm_xref = _form_xobject_from_stamp(doc, wm, wbox)
+        st_xref = None
+        if job["stamp"] and not plan:
+            st_xref = _form_xobject_from_stamp(doc, stamp, sbox)
+
+        # ---- rotated sheets: one frame for ink search and annot rects -----
+        _normalise_rotation(doc, result["warnings"])
+
+        author = reviewer or "Engineering PLUS"
+
+        # ---- watermark, every page, FIRST so the review stamp can't land on
+        # it. Plan mode adds it too (in memory only), so the plan sees the
+        # same ink the real run will.
+        if wm_xref is not None:
             for page in doc:
                 w = page.rect.width * job["watermark_scale"]
                 h = w * wbox.height / wbox.width
@@ -758,36 +1065,63 @@ def run_job(job: dict, cache: StampCache, plan: bool = False) -> dict:
                 add_stamp_annot(page, wm_xref, rect, author,
                                 opacity=job["watermark_opacity"], subject="Watermark")
 
+        # ---- planning mode -----------------------------------------------
+        if plan:
+            planned_out = _output_path(job)
+            if os.path.exists(planned_out) and not job["overwrite"]:
+                result["warnings"].append(
+                    "%s already exists; the real run refuses without --overwrite "
+                    "-- pass it for a copy this session produced, ask first if "
+                    "it may carry hand edits made in Bluebeam" % planned_out)
+            if not job["stamp"]:
+                result["plan"] = {"watermark_only": True,
+                                  "watermark": job["watermark"],
+                                  "clean_placement_exists": True,
+                                  "fits_page": True, "candidates": []}
+                return result
+            page = doc[job["stamp_page"] - 1]
+            report = plan_placement(page, block_w, block_h, stamp_aspect=aspect,
+                                    comments=comments,
+                                    stamp_scale=job["stamp_scale"])
+            report["stamp"] = job["stamp"]
+            report["stamp_page"] = job["stamp_page"]
+            report["watermark"] = job["watermark"]
+            report["comment_lines"] = len(comment_lines(comments, sw)) if comments else 0
+            report["comment_source_lines"] = len(comments.split("\n")) if comments else 0
+            if not report["fits_page"]:
+                result["warnings"].append(
+                    "the stamp + comment block (%.0f pt tall at this scale) does not "
+                    "fit on page %d (%.0f pt) at any scale; shorten or split the "
+                    "comments rather than choosing an overlap"
+                    % (block_h, job["stamp_page"], page.rect.height))
+            result["plan"] = report
+            return result
+
         # ---- review stamp + comment block --------------------------------
         if job["stamp"]:
-            if not (1 <= job["stamp_page"] <= doc.page_count):
-                raise JobError("--stamp-page %d out of range (1-%d)"
-                               % (job["stamp_page"], doc.page_count))
-            stamp, sbox = cache.get(job["stamps_dir"], job["stamp"],
-                                    {"User": reviewer, "Date": date})
-            residual = stamp_residual_tokens(stamp)
-            if residual:
-                raise JobError("stamp still contains unfilled Bluebeam tokens: %s"
-                               % ", ".join("&[%s]" % t for t in residual))
-            sw, sh = stamp_rect_size
-
-            # Build the XObject BEFORE taking a Page handle: insert_pdf/delete_page
-            # inside the helper reshuffles the page tree and orphans live Page
-            # objects (page.parent goes None).
-            st_xref = _form_xobject_from_stamp(doc, stamp, sbox)
-
             page = doc[job["stamp_page"] - 1]
+            off_page_msg = (
+                "the stamp + comment block is %.0f x %.0f pt and page %d is "
+                "%.0f x %.0f pt, so it would run off the page; shorten or split "
+                "the comments (check --plan: fits_page, and each candidate's "
+                "block_size)" % (block_w, block_h, job["stamp_page"],
+                                 page.rect.width, page.rect.height))
+            if not block_fits_page(page.rect, block_w, block_h):
+                raise JobError(off_page_msg)
             inkmap = InkMap(page)
             if job["stamp_fit"] == "auto":
                 block = find_blank(inkmap, page.rect, block_w, block_h,
                                    bias=job["blank_bias"])
                 if block is None:
-                    report = plan_placement(page, block_w, block_h)
+                    report = plan_placement(page, block_w, block_h,
+                                            stamp_aspect=aspect, comments=comments,
+                                            stamp_scale=job["stamp_scale"])
                     raise JobError(
                         "no blank %.0fx%.0fpt area on page %d for the stamp%s. "
-                        "Refusing to guess. Pick a placement with --stamp-fit, "
-                        "shrink with --stamp-scale, or re-run with --allow-overlap "
-                        "once the user has chosen a spot."
+                        "Refusing to guess. Run --plan on the other pages, or, "
+                        "once the user has chosen, use a corner: --stamp-fit "
+                        "<corner> --allow-overlap (optionally --stamp-scale); "
+                        "--stamp-fit auto never covers content."
                         % (block_w, block_h, job["stamp_page"],
                            " + comment block" if comments else ""),
                         candidates=report["candidates"][:4])
@@ -801,8 +1135,12 @@ def run_job(job: dict, cache: StampCache, plan: bool = False) -> dict:
                     raise JobError(
                         "--stamp-fit %s covers page content on page %d. Re-run with "
                         "--allow-overlap only after the user has approved covering it "
-                        "(--comment-fill white hides what is underneath)."
+                        "(--comment-fill white, the default house box, hides what is "
+                        "underneath; --comment-fill none lets the page show through "
+                        "the comment box)."
                         % (job["stamp_fit"], job["stamp_page"]))
+            if not rect_on_page(page.rect, block):
+                raise JobError(off_page_msg)
 
             srect = pymupdf.Rect(block.x0, block.y0, block.x0 + sw, block.y0 + sh)
             add_stamp_annot(page, st_xref, srect, author)
@@ -814,7 +1152,13 @@ def run_job(job: dict, cache: StampCache, plan: bool = False) -> dict:
                 cannot = add_comment_box(page, crect, comments, author,
                                          fill=(job["comment_fill"] == "white"),
                                          color=color)
-                if not verify_comment_fit(cannot):
+                fit = verify_comment_fit(cannot)
+                if fit is None:
+                    result["warnings"].append(
+                        "comment fit could not be verified (the box's appearance "
+                        "stream did not parse) -- check the render for a clipped "
+                        "last line")
+                elif not fit:
                     result["warnings"].append(
                         "comment text reaches the bottom border of the box -- "
                         "it may be clipped. Shorten the comments or widen the block, "
@@ -823,21 +1167,70 @@ def run_job(job: dict, cache: StampCache, plan: bool = False) -> dict:
                           rect=[round(v, 1) for v in block])
 
         # ---- write -------------------------------------------------------
-        doc.save(out, garbage=3, deflate=True)
+        _save_atomic(doc, out)
         result["out"] = out
         return result
     finally:
         doc.close()
 
 
+_BOOL_KEYS = ("allow_overlap", "overwrite")
+_INT_KEYS = ("stamp_page",)
+_FLOAT_KEYS = ("watermark_scale", "watermark_opacity", "stamp_scale", "stamp_width")
+_CHOICE_KEYS = {"stamp_fit": ("auto",) + ANCHORS,
+                "blank_bias": ("top", "bottom"),
+                "comment_fill": ("white", "none")}
+
+
+def _coerce(k: str, value, where: str):
+    """Type-check one manifest value. A quoted boolean must not mean true."""
+    label = "%s: %s" % (where, k.replace("_", "-"))
+    shown = json.dumps(value)
+    if k in _BOOL_KEYS:
+        if value is True or value is False:
+            return value
+        raise JobError("%s must be true or false (a JSON boolean, not a string), "
+                       "got %s" % (label, shown))
+    if k in _INT_KEYS:
+        if isinstance(value, bool):
+            pass
+        elif isinstance(value, int):
+            return value
+        elif isinstance(value, float) and value.is_integer():
+            return int(value)
+        elif isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
+        raise JobError("%s must be a whole number, got %s" % (label, shown))
+    if k in _FLOAT_KEYS:
+        if not isinstance(value, bool):
+            if isinstance(value, (int, float)):
+                return float(value)
+            if isinstance(value, str):
+                try:
+                    return float(value)
+                except ValueError:
+                    pass
+        raise JobError("%s must be a number, got %s" % (label, shown))
+    if k in _CHOICE_KEYS:
+        if value in _CHOICE_KEYS[k]:
+            return value
+        raise JobError("%s must be one of %s, got %s"
+                       % (label, ", ".join(_CHOICE_KEYS[k]), shown))
+    if value is None or isinstance(value, str):
+        return value
+    raise JobError("%s must be text, got %s" % (label, shown))
+
+
 def _normalise_keys(entry: dict, where: str) -> dict:
+    if not isinstance(entry, dict):
+        raise JobError("%s: must be a JSON object of settings" % where)
     job = {}
     for key, value in entry.items():
         k = key.replace("-", "_")
         if k not in JOB_DEFAULTS:
             raise JobError("%s: unknown setting %r (known: %s)"
                            % (where, key, ", ".join(sorted(JOB_DEFAULTS))))
-        job[k] = value
+        job[k] = _coerce(k, value, where)
     return job
 
 
@@ -846,29 +1239,44 @@ def _load_manifest(path: str, base: dict) -> list:
 
     Shape: {"defaults": {...}, "jobs": [{...}, ...]} or a bare list of jobs.
     Precedence per setting: job > manifest defaults > command line. Relative
-    paths (input, comments_file, out, out_dir, stamps_dir) resolve against
-    the manifest's own folder.
+    paths written IN the manifest (input, comments_file, out, out_dir,
+    stamps_dir) resolve against the manifest's own folder; relative paths given
+    on the command line were already made absolute against the cwd by main().
+    Raises JobError for a manifest that cannot be used at all (unreadable, bad
+    JSON, a bad "defaults" block); a bad job entry fails that job only.
     """
-    with open(path, encoding="utf-8") as fh:
-        data = json.load(fh)
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except OSError as exc:
+        raise JobError("cannot read manifest %s: %s" % (path, exc.strerror or exc))
+    except ValueError as exc:
+        raise JobError("manifest %s is not valid UTF-8 JSON: %s" % (path, exc))
     if isinstance(data, list):
         data = {"jobs": data}
+    if not isinstance(data, dict):
+        raise JobError("manifest %s must be a JSON object or a list of jobs" % path)
     root = os.path.dirname(os.path.abspath(path))
     defaults = _normalise_keys(data.get("defaults") or {}, "defaults")
     jobs = []
     for i, entry in enumerate(data.get("jobs") or [], 1):
+        where = "job %d" % i
         job = dict(base)
-        job.update(defaults)
         try:
-            job.update(_normalise_keys(entry, "job %d" % i))
+            own = dict(defaults)
+            own.update(_normalise_keys(entry, where))
+            _check_host_paths(own, where + ": ")
+            for k in _PATH_KEYS:
+                if own.get(k) and not os.path.isabs(own[k]):
+                    own[k] = os.path.join(root, own[k])
+            job.update(own)
         except JobError as exc:
             job["_error"] = str(exc)
-        for k in ("input", "comments_file", "out", "out_dir", "stamps_dir"):
-            if job.get(k) and not os.path.isabs(job[k]):
-                job[k] = os.path.join(root, job[k])
+            if isinstance(entry, dict) and isinstance(entry.get("input"), str):
+                job["input"] = entry["input"]
         jobs.append(job)
     if not jobs:
-        raise SystemExit("manifest %s has no jobs" % path)
+        raise JobError("manifest %s has no jobs" % path)
     return jobs
 
 
@@ -881,7 +1289,8 @@ def run_batch(jobs: list, plan: bool, skip_existing: bool) -> int:
 
     Lines are flushed as they are written, so a run cut off by a tool timeout
     still leaves a record of what finished; re-run with --skip-existing to
-    pick up where it stopped.
+    pick up where it stopped. Outputs are saved atomically, so an existing
+    output is always a complete one.
     """
     cache = StampCache()
     counts = {"ok": 0, "planned": 0, "skipped": 0, "failed": 0}
@@ -926,6 +1335,11 @@ def main(argv=None) -> int:
     ap.add_argument("--skip-existing", action="store_true",
                     help="batch only: skip jobs whose output file already exists "
                          "(resume a run that was cut off)")
+    ap.add_argument("--overwrite", action="store_true",
+                    help="replace an existing output file. Without it the script "
+                         "refuses, because that copy may carry hand edits made in "
+                         "Bluebeam. Pass it freely for a copy this session "
+                         "produced; otherwise ask the user first")
     ap.add_argument("--stamps-dir", default=DEFAULT_STAMPS_DIR,
                     help="folder holding the stamp PDFs (default: the skill's "
                          "stamps/ folder next to this script)")
@@ -952,8 +1366,8 @@ def main(argv=None) -> int:
                     help="EPLUS comment block text, placed beneath the stamp")
     ap.add_argument("--comments-file", default=None)
     ap.add_argument("--comment-fill", default="white", choices=("white", "none"),
-                    help="'white' hides page content beneath the box -- last resort "
-                         "when the block cannot sit on blank paper")
+                    help="'white' (default, house format) hides anything beneath "
+                         "the box; 'none' lets the page show through")
     ap.add_argument("--comment-color", default=DEFAULT_COMMENT_COLOR,
                     help="hex colour for the comment text and border (default "
                          "FF0000, the house red); the review stamp is unaffected")
@@ -978,8 +1392,20 @@ def main(argv=None) -> int:
             raise SystemExit("pass an input PDF or --batch, not both")
         if args.out:
             raise SystemExit("--out names one file; give each batch job its own out")
-        return run_batch(_load_manifest(args.batch, base), args.plan,
-                         args.skip_existing)
+        try:
+            _check_host_paths(base)
+            if _ON_POSIX and _WIN_PATH_RE.match(args.batch):
+                raise JobError("--batch %s is a Windows path but this script runs "
+                               "in the Linux sandbox; use the /sessions/... path "
+                               "the shell sees" % args.batch)
+            # Command-line paths are relative to the cwd, not the manifest.
+            for k in _PATH_KEYS:
+                if base.get(k) and not os.path.isabs(base[k]):
+                    base[k] = os.path.abspath(base[k])
+            jobs = _load_manifest(args.batch, base)
+        except JobError as exc:
+            raise SystemExit(str(exc))
+        return run_batch(jobs, args.plan, args.skip_existing)
     if not args.input:
         raise SystemExit("no input PDF given (or pass --batch MANIFEST.json)")
 
@@ -991,6 +1417,10 @@ def main(argv=None) -> int:
             sys.stderr.write("Candidate placements:\n%s\n"
                              % json.dumps(exc.candidates, indent=2))
         raise SystemExit(str(exc))
+    except (SystemExit, KeyboardInterrupt):
+        raise
+    except Exception as exc:  # a message, not a traceback, for the model
+        raise SystemExit("%s: %s" % (type(exc).__name__, exc))
     finally:
         cache.close()
     for w in result["warnings"]:
