@@ -44,7 +44,7 @@ import re
 import shutil
 import sys
 
-BOOL_FIELDS = ("deleted", "archived", "published")
+BOOL_FIELDS = ("deleted", "archived", "pin_deleted", "published")
 INT_FIELDS = ("number", "photos_count", "comments_count")
 
 
@@ -91,15 +91,27 @@ def main():
     os.makedirs(os.path.join(dest, "task_details"), exist_ok=True)
     os.makedirs(os.path.join(dest, "photos"), exist_ok=True)
 
-    tasks = load(os.path.join(pull, "tasks.json"), [])
-    if isinstance(tasks, dict) and "tasks" in tasks:
-        tasks = tasks["tasks"]
+    tasks_raw = load(os.path.join(pull, "tasks.json"), [])
+    coverage = tasks_raw.get("coverage", {}) if isinstance(tasks_raw, dict) else {}
+    tasks = tasks_raw["tasks"] if isinstance(tasks_raw, dict) and "tasks" in tasks_raw else tasks_raw
     photo_meta = load(os.path.join(pull, "mcp_photo_urls.json"), {})
+    # Prefer inline task photos keyed by UID so duplicate PlanGrid task numbers
+    # never cross-contaminate each other's photo lists.
+    photo_meta_by_uid = {}
+    for t in tasks:
+        if isinstance(t.get("photos"), list) and t.get("uid"):
+            photo_meta_by_uid[t["uid"]] = [p for p in t["photos"] if isinstance(p, dict) and p.get("uid")]
     if not photo_meta:
-        # get_tasks (MCP 0.7+) carries each task's photos inline
+        # Legacy fallback map keyed by number (merges without overwriting duplicates)
         for t in tasks:
             if isinstance(t.get("photos"), list) and t.get("number") is not None:
-                photo_meta[str(as_int(t["number"]))] = [p for p in t["photos"] if isinstance(p, dict) and p.get("uid")]
+                key = str(as_int(t["number"]))
+                bucket = photo_meta.setdefault(key, [])
+                seen_uids = {p.get("uid") for p in bucket}
+                for p in t["photos"]:
+                    if isinstance(p, dict) and p.get("uid") and p["uid"] not in seen_uids:
+                        bucket.append(p)
+                        seen_uids.add(p["uid"])
     by_item = load(os.path.join(pull, "sheets.json.by_item.json"), {})
     mcp_sheets = load(os.path.join(pull, "sheets.json"), [])
     if isinstance(mcp_sheets, dict):
@@ -126,12 +138,10 @@ def main():
         if name and t.get("sheet_uid"):
             sheet_uid_to_name.setdefault(t["sheet_uid"], name)
 
-    # Sheet TITLES ("TECHNOLOGY SITE PLAN") are not in the Task Report PDF text
-    # and, as of 2026-09-10, the MCP pull returns an empty sheet list, so the
-    # report shows the number alone (field result: a reviewer noticed the title
-    # was present on an export-folder run and missing on an MCP run). Until the
-    # server returns sheets, titles come from a per-project map: <pull>/
-    # sheet_titles.json or the client profile's "sheet_titles", {number: title}.
+    # Sheet TITLES ("TECHNOLOGY SITE PLAN") come from the MCP task rows /
+    # list_sheets packet (since MCP 0.7). When PlanGrid itself has no title on a
+    # sheet, or on a PDF-only pull, fall back to a per-project override map:
+    # <pull>/sheet_titles.json or the client profile's "sheet_titles", {number: title}.
     titles = {}
     for cand in (os.path.join(pull, "sheet_titles.json"),
                  os.path.join(os.path.dirname(dest), "client-profile.json")):
@@ -161,14 +171,25 @@ def main():
             if k in nt:
                 nt[k] = as_bool(nt[k])
         num = nt.get("number")
-        nt["current_annotation"] = {"stamp": t.get("stamp"), "sheet": {"uid": t.get("sheet_uid")}}
+        # plangrid-mcp dropped the duplicate `archived` field in favor of
+        # `pin_deleted` (2026-09-11); map it back so consolidate.py flags
+        # archived pins consistently with exported pulls.
+        pin_deleted = bool(nt.get("pin_deleted") or nt.get("archived"))
+        nt["pin_deleted"] = pin_deleted
+        nt["archived"] = pin_deleted
+        nt["current_annotation"] = {
+            "stamp": t.get("stamp"),
+            "sheet": {"uid": t.get("sheet_uid")},
+            "deleted": pin_deleted,
+        }
         nt["photos"] = {"total_count": nt.get("photos_count", 0)}
         email = t.get("created_by")
         if isinstance(email, str):
             nt["created_by"] = {"email": email}
         nested.append(nt)
 
-        photos = photo_meta.get(str(num), [])
+        photos = (photo_meta_by_uid[t["uid"]] if t.get("uid") in photo_meta_by_uid
+                  else photo_meta.get(str(num), []))
         detail = {"task_uid": t["uid"], "photos": [
             {"uid": p["uid"], "title": p.get("title"),
              "created_by": {"email": email if isinstance(email, str) else None}}
@@ -199,12 +220,16 @@ def main():
     print(f"sheets       : {len(sheets_out)} named ({src} source)"
           + ("" if sheets_out else "  <- no sheet names; items will show no sheet ref"))
     if untitled:
-        print(f"sheet titles : MISSING for {untitled}. The MCP pull carries no sheet list and the Task "
-              f"Report prints only the number, so the report will show the number alone. Add "
+        print(f"sheet titles : MISSING for {untitled}. PlanGrid has no title for those sheets (or the pull "
+              f"came from a Task Report PDF alone), so the report will show the number alone. Add "
               f"{{\"<number>\": \"<title>\"}} to the client profile's sheet_titles (or {os.path.basename(pull)}/sheet_titles.json) "
               f"and re-run adapt, or tell the user the titles are missing.")
     else:
         print(f"sheet titles : all {len(sheets_out)} sheets titled")
+    dup_nums = coverage.get("duplicate_numbers") if isinstance(coverage, dict) else None
+    if dup_nums:
+        print(f"WARNING      : duplicate PlanGrid task numbers detected: {dup_nums} "
+              "(photos were matched by UID; verify item numbering before rendering)")
     print(f"photos       : {from_live} live originals, {from_pdf} from the Task Report PDF")
     if missing:
         print(f"MISSING      : {missing}  (neither photos/ nor pdf_photos/ has them)")
