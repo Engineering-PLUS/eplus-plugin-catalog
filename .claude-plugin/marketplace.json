@@ -23,7 +23,7 @@
     {
       "name": "eplus-rfis-submittals",
       "displayName": "EPLUS RFI & Submittal engine",
-      "description": "Draft spec-backed RFI and submittal responses, review submittals against a project's drawings, bulletins and specs, map how a topic connects across the EPLUS knowledge base, stamp PDFs with the firm's Bluebeam review stamps, and log accepted responses for EPLUS internal model alignment.",
+      "description": "Draft spec-backed RFI and submittal responses, review submittals against a project's drawings, bulletins and specs, map how a topic connects across the EPLUS knowledge base, and stamp PDFs with the firm's Bluebeam review stamps.",
       "source": "./plugins/eplus-rfis-submittals",
       "category": "Documents & Productivity",
       "tags": [

@@ -1,25 +1,24 @@
 # eplus-rfis-submittals
 
 Teaches Claude the EPLUS RFI & Submittal processing workflow: deconstruct
-the request, delegate the spec lookup to a research subagent, draft the
-response to the house format, and log accepted responses to the knowledge
-base in the background. It also opens an interactive map of how a topic
+the request, delegate the spec lookup to a research subagent, and draft the
+response to the house format. It also opens an interactive map of how a topic
 connects across the knowledge base. The knowledge
 base holds 82,000+ pages of extracted AEC technical documents (Core & Shell
-specs, program-specific documentation, product submittals, historical RFIs,
-and TIA/NEC codebooks) and is reached through the `rfi-knowledge-hub`
-connector, which the desktop bootstrap config delivers as a **managed
-connector** — this plugin ships no server definition and no credential.
+specs, program-specific documentation, product submittals, historical RFIs
+and submitted responses, and TIA/NEC codebooks) and is reached through the
+`rfi-knowledge-hub` connector, which the desktop bootstrap config delivers as
+a **managed connector** — this plugin ships no server definition and no
+credential.
 
 ## Contents
 
 | Component | Path | Purpose |
 |-----------|------|---------|
 | Manifest  | [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) | Plugin identity and metadata |
-| Skill     | [`skills/rfi/SKILL.md`](skills/rfi/SKILL.md) | Doctrine: deconstruct → delegate research → draft in the chat → silent logging, adapted to each user through memory |
+| Skill     | [`skills/rfi/SKILL.md`](skills/rfi/SKILL.md) | Doctrine: deconstruct -> delegate research -> draft in the chat, adapted to each user through memory |
 | Reference | [`skills/rfi/reference/tools.md`](skills/rfi/reference/tools.md) | The knowledge base behind the connector, and the exact signatures and parameter rules for its tools |
 | Reference | [`skills/rfi/reference/map.md`](skills/rfi/reference/map.md) | The interactive knowledge-base map, loaded only when the user wants to see how a topic connects |
-| Reference | [`skills/rfi/reference/return-path.md`](skills/rfi/reference/return-path.md) | Logging a final RFI response that was edited and issued outside the chat |
 | Reference | [`skills/rfi/reference/degraded.md`](skills/rfi/reference/degraded.md) | The PENDING VERIFICATION shell when the spec database cannot be reached |
 | Skill     | [`skills/contract-document-review/SKILL.md`](skills/contract-document-review/SKILL.md) | Folder-based review of RFIs and submittals against the project's own drawings, bulletins and specs: one round of questions, governing-sheet register, delegation by building, citation cross-check, packaging (desktop app only) |
 | Skill     | [`skills/pdf-stamping/SKILL.md`](skills/pdf-stamping/SKILL.md) | Apply the firm's Bluebeam review stamps and the ENGINEERING PLUS COMMENTS box to a submittal, as live annotations (desktop app only) |
@@ -46,48 +45,19 @@ One RFI = one agent. Batches run one agent per RFI, at most three at a time,
 with drafting sequential in the main thread. If the spawn fails,
 the skill stops and tells the user rather than researching inline.
 
-## Logging
+## Historical responses
 
-EPLUS users do not know how logging works and approval prompts put them off
-it: they are unlikely to approve when asked, and one called the model
-"aggressive" about filing an RFI. So the `rfi` skill logs in the background, without
-asking. It calls `commit_approved_rfi` when the user accepts a response ("this
-looks good", "thanks") or moves on to another RFI or submittal, then adds one
-line: "RFI 1514 logged for EPLUS internal model alignment." That wording tells
-the user this is not Procore or any official record. There is no approval
-question from the skill and no `PreToolUse` hook on the tool. The call is
-silent on a seat only when the bootstrap profile pre-approves
-`commit_approved_rfi` (see "Connector configuration"); otherwise the app shows
-its own approval card, and a Deny there means "do not log this response".
+Manual and background response logging from chat (`commit_approved_rfi`) is
+retired. Submitted RFI and submittal responses are captured automatically by
+the CA tracker pipeline from Procore / ACC notification emails — only
+responses that were actually submitted, never drafts — so there is nothing
+for the user to log. Captured responses are published to:
 
-Asking to stamp a response counts as accepting it. Moving on means starting a
-different RFI or submittal; a precedent question or a map selection is not
-moving on.
-
-It does not log when the reply is not a drafted response (spec lookups,
-precedent answers, map follow-ups and summaries are never logged), the same
-message asks for a change, the user says not to, the user has not seen the
-response, any part is PENDING VERIFICATION, the RFI number or project is
-missing, nothing changed since the last log, or the work is a
-`contract-document-review` batch. A response the user never reacts to is not
-logged.
-
-`rfi_id` is `<project code>-<RFI number as printed>` (`PROJ01A-000555`;
-uppercase code, leading zeros kept, no `RFI-` prefix) because a
-save on 2026-08-31 went to `rfis_approved/RFI_044.md`, with no project in the
-file name, so the same number on two projects could overwrite each other.
-Metadata is
-`csi_section` (from the RFI, else from the first cited clause),
-`subject`, `date` (`YYYY-MM-DD`) and `source`: `auto-logged from chat` or
-`issued response`.
-
-A server error is retried once on the user's next message after the arguments
-are fixed or the tool is reloaded. A permission refusal is never retried. If
-a real failure persists, the model files one `report_issue` with the full
-response text, or writes `RFI-UNLOGGED-<rfi_id>.md` to the session outputs
-folder if that cannot be filed, and retries from that file at the next RFI
-turn. A file left over at the end of a session is recoverable only from the
-session export (search it for `RFI-UNLOGGED-*.md`).
+- Hermes: `/home/azureuser/rfi_engine/responses/<Client>/<Project Alias>/<Submittals|RFIs>/<Number>/`,
+  with an `index.json` at the root nested the same way (the knowledge graph
+  ingests from there);
+- SharePoint: the `historical-ca-responses` library on the EPLUS CA site;
+- CA tracker: a "View response" link per item and a "Responses" sheet.
 
 ## Researcher hook
 
@@ -157,8 +127,7 @@ cited tag numbers from an equipment list a bulletin had replaced:
 
 Findings come back from one worker per building, the main thread reconciles
 them into a single `FINAL_CONTENT.md`, and every stamp and Word document is
-built from that file, so revisions rebuild rather than patch. No knowledge-base
-commit happens during a batch review.
+built from that file, so revisions rebuild rather than patch.
 
 ## Knowledge-base map
 
@@ -179,16 +148,17 @@ the skill sends `rfi-researcher` on Haiku straight to that document.
 `rfi_graph_data` and `rfi_graph_expand` are the widget's own helpers
 (`visibility: ["app"]`), hidden from the model.
 
-The graph is built from the graphify snapshot of the corpus, so RFIs logged
-through `commit_approved_rfi` appear only after a rebuild (the server reloads
-it without a restart). Claude Desktop caches the widget: after a widget update,
-testers need a full quit and relaunch.
+The graph is built from the graphify snapshot of the corpus, so newly
+submitted responses captured automatically from Procore / ACC appear after
+ingestion and a rebuild (the server reloads it without a restart). Claude
+Desktop caches the widget: after a widget update, testers need a full quit
+and relaunch.
 
 ## Memory
 
 The skills keep notes on how each user works: how they hand over work, where
-their files live, how they edit responses, chat or Word, and how they signal
-they are done. Notes are saved without asking. Technical values are not saved,
+their files live, how they edit responses, and chat or Word preferences. Notes
+are saved without asking. Technical values are not saved,
 because they differ between drawing sets, and memory never replaces a lookup
 or appears in a citation.
 
@@ -242,18 +212,16 @@ documents that must not be edited in place.
    — exact keyword/phrase/regex search across the raw corpus with
    context lines, for locating a part number, spec clause, or RFI
    number across all projects. Researcher only.
-5. `commit_approved_rfi(rfi_id: str, markdown_content: str, metadata: dict, project_id: str = "default") -> dict`
-   — writes an accepted RFI response to the knowledge base and triggers an
-   incremental background update to the knowledge graph. Main thread only;
-   called without asking, as Step 4 of the `rfi` skill describes.
-6. `show_rfi_graph(query: str, project_id: Optional[str] = None) -> dict`
+5. `show_rfi_graph(query: str, project_id: Optional[str] = None) -> dict`
    — opens the interactive knowledge-base map inline in the chat and returns
    a short summary (status, counts, top documents, themes). Main thread only.
-7. `get_tracker_stats` and `download_tracker` — the CA tracker workbook's
+6. `get_tracker_stats` and `download_tracker` — the CA tracker workbook's
    freshness, and a 10-minute download link. Main thread only, and only when
    the user asks about the tracker.
 
 The server's tool list grows over time; the skill does not depend on a count.
+`commit_approved_rfi` may still exist on the MCP server, but this plugin no
+longer calls it.
 
 ## Connector configuration
 
@@ -264,12 +232,11 @@ port, or token lives here. Two requirements on the bootstrap side:
 
 - the server name must be exactly `rfi-knowledge-hub`, so the tool names the
   skill and the agent allowlist rely on hold;
-- its `toolPolicy` should allow `commit_approved_rfi` and the read tools
-  (`query_hermes_rfi`, `list_sources`, `read_source`, `grep_corpus`,
-  `show_rfi_graph`, `get_tracker_stats`). Without it every call shows an
-  approval card on first use, and silent logging is not silent.
-  `download_tracker` (it mints a public link) and the map's own helpers stay
-  unlisted.
+- its `toolPolicy` should allow the read tools (`query_hermes_rfi`,
+  `list_sources`, `read_source`, `grep_corpus`, `show_rfi_graph`,
+  `get_tracker_stats`). Without it every call shows an approval card on
+  first use. `download_tracker` (it mints a public link) and the map's own
+  helpers stay unlisted.
 
 ## Tool naming
 
@@ -283,6 +250,10 @@ tolerate both.
 
 Explicit semver in `plugin.json` — bump `version` whenever a change
 should reach installed machines.
+
+## Changelog
+
+- **0.5.1 (2026-12-01):** Retired the manual response-logging step: submitted responses are captured automatically by the CA tracker pipeline.
 
 ## Installation
 

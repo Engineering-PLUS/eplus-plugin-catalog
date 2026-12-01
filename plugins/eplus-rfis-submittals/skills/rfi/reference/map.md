@@ -59,17 +59,15 @@ researcher finds the document. If the haiku override is refused, spawn it on
 its default model. A question about that document that needs a determination
 or a draft is a normal Step 2.
 
-A map selection, and an answer about a document from the map, is never a
-response to log, and it is not the user moving on to another RFI (Step 4).
-
 **Never call `rfi_graph_data` or `rfi_graph_expand`.** They are the map's own
 helpers, hidden from the model; if either shows up in your tool list, leave it
 alone.
 
-**Limits.** The map is built from a snapshot of the knowledge graph, so an RFI
-logged through `commit_approved_rfi` does not appear until the graph is
-rebuilt (the server picks up a rebuild on its own). It shows at most 140
-nodes, starting from the 12 best label matches and going one step out, and
-leaves out generic hubs such as company names and umbrella spec sections.
-Documents are merged and renamed, e.g. "RFI 119 · Card Biometric Reader
-Location Confirmation". Say so if the user asks why a document is missing.
+**Limits.** The map is built from a snapshot of the knowledge graph, so
+submitted responses captured automatically from Procore / ACC appear after
+ingestion and a graph rebuild (the server picks up a rebuild on its own). It
+shows at most 140 nodes, starting from the 12 best label matches and going one
+step out, and leaves out generic hubs such as company names and umbrella spec
+sections. Documents are merged and renamed, e.g. "RFI 119 · Card Biometric
+Reader Location Confirmation". Say so if the user asks why a document is
+missing.
