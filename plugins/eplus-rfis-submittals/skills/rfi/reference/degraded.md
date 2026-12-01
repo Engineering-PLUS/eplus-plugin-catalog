@@ -14,8 +14,8 @@ Still deliver a consistent artifact instead of improvising:
    Technical details (the raw error) in a clearly-labeled technical details
    section, not in the main message.
 2. Produce a **PENDING VERIFICATION** response shell. Unlike a normal
-   response it restates the question, because it is never stamped or
-   logged and the restatement is what makes it replayable:
+   response it restates the question, because it is never stamped and the
+   restatement is what makes it replayable:
    - The question and parsed attributes (Step 1 output)
    - The determination section marked
      `[PENDING VERIFICATION — spec database unavailable]`
@@ -24,9 +24,7 @@ Still deliver a consistent artifact instead of improvising:
      code numbers
    - The brief's Queries run, copied into the technical details section,
      so the run can be replayed when the database is back
-3. **Never call `commit_approved_rfi` with a PENDING VERIFICATION
-   shell** — degraded-mode output must not enter the knowledge base.
-   Offer, in a plain sentence, to try the lookup again.
+3. Offer, in a plain sentence, to try the lookup again.
 
 If the researcher could not be spawned at all, Step 2 says to stop and tell
 the user; do not research inline.

@@ -5,16 +5,16 @@ delivered as a managed connector; tools appear as
 `mcp__rfi-knowledge-hub__<tool>` (or
 `mcp__plugin_eplus-rfis-submittals_rfi-knowledge-hub__<tool>` if the plugin
 is ever bundled again). The four read tools are called only by the
-`rfi-researcher` agent; `show_rfi_graph`, the tracker tools and
-`commit_approved_rfi` are called only from the main thread, the commit only
-as Step 4 of the skill and the return path describe.
+`rfi-researcher` agent; `show_rfi_graph` and the tracker tools are called
+only from the main thread. This plugin does not call `commit_approved_rfi`.
 
 ## The knowledge base behind the tools
 
 The connector reaches the Hermes knowledge engine: an agent with file access
 to 82,000+ pages of extracted AEC technical documents (Core & Shell specs,
 program-specific documentation, product submittals, historical RFIs,
-responses logged from chat, and TIA/NEC codebooks), indexed as a graph. It
+submitted responses captured automatically from Procore / ACC by the CA
+tracker pipeline, and TIA/NEC codebooks), indexed as a graph. It
 can traverse dependencies across specs, drawings and building codes.
 
 **The graph matcher is LITERAL**: it matches query words against node
@@ -69,8 +69,15 @@ DISCOVER what exists on a topic.
   number, spec clause ("27 05 26-2.4"), RFI number, or device model across
   all projects.
 
-`rfis_approved` holds responses logged from chat (Step 4). They are EPLUS
-precedent, never specification text.
+Submitted RFI and submittal responses are logged automatically by the CA
+tracker pipeline from Procore / ACC notification emails after submission
+(only responses that were actually submitted, never drafts) and published to
+Hermes (`/home/azureuser/rfi_engine/responses/<Client>/<Project Alias>/<Submittals|RFIs>/<Number>/`,
+with an `index.json` at the root that the knowledge graph ingests from), the
+SharePoint library `historical-ca-responses` on the EPLUS CA site, and the CA
+tracker ("View response" link per item and a "Responses" sheet). There is
+nothing for the user to log. Historical responses (including legacy entries
+under `rfis_approved`) are EPLUS precedent, never specification text.
 
 **Spec versions:** specification files exist as the baseline issue and an
 authoritative 2025-08 update. All three direct tools accept `spec_version`:
@@ -108,22 +115,6 @@ the file's `version` so citations can name it.
   and do not paste it anywhere else. `rfi-researcher` never calls either
   tool.
 
-## Write tool (main thread only)
-
-- `commit_approved_rfi(rfi_id, markdown_content, metadata, project_id="default")` —
-  writes an accepted RFI response to the knowledge base and triggers an
-  incremental background update to the knowledge graph. To users it is
-  "logged for EPLUS internal model alignment". The skill never asks before
-  calling it. It is silent on a seat only when the bootstrap profile
-  pre-approves the tool; otherwise the app shows its own approval card, and
-  a Deny there means "do not log this response" (Step 4).
-  - `project_id`: the project code from Step 1 (uppercase, no spaces),
-    never `"default"`.
-  - `rfi_id`: `<project code>-<RFI number as printed, leading zeros kept,
-    no RFI- or # prefix>` (`PROJ01A-000555`).
-  - `metadata`: `csi_section` (from the RFI, else the section of the first
-    cited clause), `subject` (the RFI title, 80 characters at most, else the
-    question in under 10 words), `date` (`YYYY-MM-DD`, the RFI's date, else
-    today), and `source` (`auto-logged from chat` or `issued response`).
-  - Never commit with empty metadata, under `default`, or with text marked
-    PENDING VERIFICATION.
+The server may also still expose `commit_approved_rfi`, which is retired
+from this plugin — do not call it. Submitted responses are captured
+automatically from Procore / ACC after submission.
