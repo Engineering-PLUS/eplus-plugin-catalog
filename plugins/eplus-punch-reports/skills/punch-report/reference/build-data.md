@@ -49,9 +49,12 @@ and proves the bytes by sha256. On the first field test the model retyped
 Do not ask for `detail="full"` in a report run.
 
 1. **Three MCP calls, summaries only.** `list_projects(query="<fragment>")`
-   for the uid (newest first, active projects). Then
-   `get_tasks(project_uid, since="<walk date>")` (or `numbers=[...]`): read
-   `coverage` (selected_count, not_found, failed, photo counts) and the
+   for the uid (newest first, active projects, 25 per page; pass `offset=25`
+   etc. if `more > 0`). Then `get_tasks(project_uid, since="<walk date>")` (or
+   `numbers=[...]`; `since` must be a valid calendar `YYYY-MM-DD`, and an empty
+   `numbers=[]` returns empty coverage with zero per-task calls): read
+   `coverage` (`selected_count`, `project` address/`custom_id`,
+   `duplicate_numbers`, `not_found`, `failed`, photo counts) and the
    `index` (one line per task: number, sheet, photos, status, title) to settle
    scope; note `packet.url` and `packet.sha256`. **Pull the scope, not the
    project.** When the user named a visit, a title, an engineer, a date or a
@@ -64,8 +67,11 @@ Do not ask for `detail="full"` in a report run.
    `TITLE`, `CREATED_AFTER`) still settle the final scope. Then `list_sheets(project_uid)`:
    note `untitled` and its packet. Do not call `get_task` per item: the client
    sends tool calls one at a time, so N calls cost N round trips (thirty-three
-   took 52 seconds on 2026-09-09). `get_task` remains for one item;
-   `pull_tasks` for a change manifest against the previous pull.
+   took 52 seconds on 2026-09-09). `get_task` remains for one item (accepts
+   `uid=` when multiple tasks share a number, and `include_annotationless=True`
+   for pin-less tasks); `pull_tasks` for a change manifest against the previous
+   pull (returns `changed_task_uids` and `resync_required` on a one-time v1→v2
+   checkpoint upgrade).
 2. **Fetch the packets** (one command, both files):
    ```bash
    bash scripts/pull_mcp.sh '<tasks packet url>#<sha256>' '<sheets packet url>#<sha256>'

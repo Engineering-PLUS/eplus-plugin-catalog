@@ -162,7 +162,13 @@ def main():
             rows = data.get("tasks", []) if isinstance(data, dict) else data
             for t in rows or []:
                 if isinstance(t.get("photos"), list) and t.get("number") is not None:
-                    photo_meta[str(t["number"])] = [p for p in t["photos"] if isinstance(p, dict) and p.get("uid")]
+                    key = str(t["number"])
+                    bucket = photo_meta.setdefault(key, [])
+                    seen_uids = {p.get("uid") for p in bucket}
+                    for p in t["photos"]:
+                        if isinstance(p, dict) and p.get("uid") and p["uid"] not in seen_uids:
+                            bucket.append(p)
+                            seen_uids.add(p["uid"])
     if not photo_meta:
         print(f"WARNING: {meta_path} missing or empty; photos will be named by position, "
               f"and consolidate.py will not be able to index them", file=sys.stderr)

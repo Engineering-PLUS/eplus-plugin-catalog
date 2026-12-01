@@ -72,17 +72,18 @@ an earlier package.
   2026-10-22: a run did exactly that with the PDF already in the folder.
 - **No PlanGrid at all, photos and notes:** `reference/notes-report.md`.
 - **The pull:** a pull folder on disk is copied into the workspace (section
-  2). Otherwise use the `plangrid` MCP: `list_projects`, take the project
-  whose name matches the argument or the project folder's name. When the user
-  typed nothing and nothing matches, take the most recently updated project,
-  and say which one you took in the finish list and the final message. Then
-  `get_tasks` and one `list_sheets`; `scripts/pull_mcp.sh` fetches their
-  packets (`reference/build-data.md`, Step 0b). Never retype a result into a
-  file. **Pull the scope, not the project:** when the user names a visit, a
-  walk date, an engineer or a range, the second `get_tasks` call carries
-  `numbers=[...]` (or `since`), so the photos, the Task Report and the package
-  hold that walk only (Step 0b). Field result 2026-10-06: a 36-item visit
-  pulled all 94 tasks and 163 photos and the data pass timed out.
+  2). Otherwise use the `plangrid` MCP: `list_projects` (page with `offset` if
+  `more > 0`), take the project whose name matches the argument or the project
+  folder's name. When the user typed nothing and nothing matches, take the most
+  recently updated project, and say which one you took in the finish list and
+  the final message. Then `get_tasks` (which also carries `coverage.project`
+  with PlanGrid's site address and `custom_id`) and one `list_sheets`;
+  `scripts/pull_mcp.sh` fetches their packets (`reference/build-data.md`, Step
+  0b). Never retype a result into a file. **Pull the scope, not the project:**
+  when the user names a visit, a walk date, an engineer or a range, the second
+  `get_tasks` call carries `numbers=[...]` (or `since`), so the photos, the Task
+  Report and the package hold that walk only (Step 0b). Field result 2026-10-06:
+  a 36-item visit pulled all 94 tasks and 163 photos and the data pass timed out.
 - **No match: the one question before a draft.** The user named a project,
   `list_projects` finds nothing for it (search again with
   `active_only: false`), and there is no pull or Task Report PDF on disk.

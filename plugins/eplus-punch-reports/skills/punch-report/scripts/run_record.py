@@ -242,7 +242,7 @@ def main():
         f"| Valid sheet ref | {c['valid_sheet']} of {c['items']} |",
         f"| Sheet titles | {sum(1 for i in items if (i.get('sheet_description') or '').strip())} of {c['items']} items carry a sheet title"
         + ("" if all((i.get('sheet_description') or '').strip() for i in items) else
-           " (MISSING: the MCP pull returns no sheet list; fill sheet_titles in the client profile)") + " |",
+           " (MISSING on some sheets: fill sheet_titles in the client profile if PlanGrid has no title)") + " |",
         f"| Room recorded | {c['with_room']} of {c['items']} |",
         "",
         "| Drafting | Value |",
