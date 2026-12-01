@@ -145,9 +145,10 @@ Three traps, all field-hit:
    item's `#N` heading matches the ToC entry before the real block.
 2. **The reported image bbox is bigger than what is visible.** A clip path in
    the content stream is not exposed through `get_image_info`, so cropping to
-   the reported bounds captures far too much. Anchor the crop off the
-   position of the "Sheet" text label instead — an empirically tuned offset,
-   not a derivable one.
+   the reported bounds captures far too much. Anchor the crop on the clip box's
+   real vector border rectangle (`page.get_drawings()`, filtered by plausible
+   size/aspect and bounded between the task's heading and the next section
+   boundary) — never on measured pixel offsets from a text label.
 3. **Clips overflow to the next page.** When an item's block sits near the
    bottom of a page its clip is pushed onto the following page with no
    repeated heading. Detect it (no image near the expected crop region) and

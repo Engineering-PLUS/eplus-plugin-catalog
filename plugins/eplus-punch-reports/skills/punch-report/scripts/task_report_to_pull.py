@@ -27,9 +27,9 @@ Writes, in --out:
   project.json  the report header: PlanGrid project name and site address,
                 which prefill_config.py reads for the cover
 
---header-only writes project.json alone. run_pipeline.sh runs it on the MCP
-route, where the connector supplies the tasks but not the project address
-(list_projects carries none), so the address still comes from the header.
+--header-only writes project.json alone. run_pipeline.sh runs it as a fallback
+when PlanGrid's project record (coverage.project) has no address, so
+prefill_config.py can still read the address from the Task Report header.
 
 What the PDF does not carry: sheet titles (only the number prints), photo
 originals (the photos are embedded at about 350 x 620 px), and the PlanGrid

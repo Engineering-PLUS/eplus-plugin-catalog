@@ -179,7 +179,12 @@ def main():
         num = t.get("number")
         if keep is not None and num not in keep:
             continue
-        is_deleted = bool(t.get("deleted") or t.get("archived"))
+        is_deleted = bool(
+            t.get("deleted")
+            or t.get("archived")
+            or t.get("pin_deleted")
+            or (t.get("current_annotation") or {}).get("deleted")
+        )
         if is_deleted and not args.keep_deleted:
             dropped_deleted.append(num)
             continue
