@@ -226,6 +226,7 @@ def main():
         f"| Near misses reported | {', '.join('#' + str(n) for n, _ in tri.get('near_miss', [])) or 'none'} |",
         f"| Possible duplicates, shared photo | {', '.join(f'#{a} and #{b}' for a, b in tri.get('possible_duplicates', [])) or 'none'} |",
         f"| Adjacent pins, near-identical clips | {', '.join(f'#{a} and #{b}' for a, b, _ in sim.get('near_identical', [])) or 'none'} |",
+        f"| Duplicate task headings, no clip cut | {', '.join('#' + str(x['number']) + ' (pages ' + ', '.join(map(str, x['pages'])) + ')' for x in sim.get('collisions', [])) or 'none'} |",
         "",
         "| Count | Value |",
         "|---|---|",

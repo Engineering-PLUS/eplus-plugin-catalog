@@ -253,7 +253,11 @@ def main():
                 missing.append(n)
                 continue
             if len(idxs) > 1:
+                # two PlanGrid tasks share this number: never guess which
+                # drawing is whose. The item has NO clip, so it goes through
+                # the same path as a missing clip (listed, checked by hand)
                 collisions.append({"number": n, "pages": [headings[i][1] + 1 for i in idxs]})
+                missing.append(n)
                 continue
             _, pno, hrect = headings[idxs[0]]
             next_pno, next_y0 = next_boundary_after(pno, hrect)
@@ -354,7 +358,10 @@ def main():
         print(f"  WARNING: found {len(unresolved_candidates)} #N candidate(s) ({unresolved_candidates}) "
               "that could not be resolved as confident headings.")
     if collisions:
-        print("  WARNING: duplicate task headings in PDF were omitted rather than guessing.")
+        print("  WARNING: duplicate task headings in the PDF: "
+              + ", ".join(f"#{c['number']} (pages {', '.join(map(str, c['pages']))})" for c in collisions)
+              + ". No clip was cut for them (they are listed as missing) rather than guessing "
+              "which drawing belongs to which task.")
     if missing:
         print("  CHECK the missing items by hand before rendering.")
     if duplicates:

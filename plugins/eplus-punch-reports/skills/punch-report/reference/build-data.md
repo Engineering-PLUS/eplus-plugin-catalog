@@ -219,7 +219,11 @@ It handles three traps, all already solved — do not reimplement:
    no repeated heading; detected, with a fallback to the following page.
 
 It reports which items used the fallback and which are missing — read that output
-rather than assuming. It also **exits non-zero on byte-identical clips for two
+rather than assuming. **A task number printed as a heading more than once** (two
+PlanGrid tasks sharing a number) gets no clip at all rather than a guessed one: it
+is listed as missing, named in the "duplicate headings" line, and recorded under
+`collisions` in `build/sheet_clip_similarity.json` and in the run record. Check by
+hand which drawing belongs to which task. It also **exits non-zero on byte-identical clips for two
 different pins** (every emitted clip is sha1-hashed): that has shipped once, two
 items showing the same drawing, one of them therefore wrong, and nobody caught
 it by eye.
