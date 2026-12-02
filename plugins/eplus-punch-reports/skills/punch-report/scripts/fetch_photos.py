@@ -63,11 +63,18 @@ def photos_from_tasks(tasks_path):
     for t in rows or []:
         photos = t.get("photos")
         if isinstance(photos, list) and photos and t.get("number") is not None:
-            out[str(t["number"])] = [
-                {"uid": p.get("uid"), "title": p.get("title"), "created_at": p.get("created_at"),
-                 "url": pick_url(p), "download_url": p.get("download_url"),
-                 "source_url": p.get("source_url") or p.get("url")}
-                for p in photos if isinstance(p, dict) and p.get("uid")]
+            key = str(t["number"])
+            bucket = out.setdefault(key, [])
+            seen_uids = {item.get("uid") for item in bucket}
+            for p in photos:
+                if isinstance(p, dict) and p.get("uid") and p["uid"] not in seen_uids:
+                    bucket.append({
+                        "uid": p.get("uid"), "title": p.get("title"),
+                        "created_at": p.get("created_at"),
+                        "url": pick_url(p), "download_url": p.get("download_url"),
+                        "source_url": p.get("source_url") or p.get("url"),
+                    })
+                    seen_uids.add(p["uid"])
     return out
 
 
@@ -146,6 +153,9 @@ def main():
             print(f"   item {num} {uid}: {reason}")
         if any("403" in r or "Forbidden" in r or "CONNECT" in r for _, _, r in failed):
             print(f"hosts {sorted(hosts_failed)} look {EGRESS_HINT}")
+        if any("404" in r or "Not Found" in r for _, _, r in failed):
+            print("note              : HTTP 404 on /photo/... means the server's 30-day photo TTL expired; "
+                  "re-run get_tasks to refresh the served photo links.")
         print("route             : FALLBACK NEEDED. Run scripts/extract_pdf_photos.py against the "
               "Task Report PDF for the missing photos, and record 'pdf' as the photo route in "
               "PROCESS-LOG.md.")

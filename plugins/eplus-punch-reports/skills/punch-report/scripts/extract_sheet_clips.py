@@ -66,6 +66,7 @@ except ImportError:
     sys.exit("pymupdf required:  bash scripts/install_deps.sh")
 
 LEADER_RE = re.compile(r"\.{6,}\s*\d+")
+TASK_HEADING_RE = re.compile(r"^#(\d{1,5})$")
 
 
 def first_content_page(doc):
@@ -77,27 +78,115 @@ def first_content_page(doc):
     return last_toc + 1
 
 
-def find_heading(doc, number, start):
-    """Page index and rect of the '#<number>' heading token, skipping the ToC."""
-    token = f"#{number}"
-    for p in range(start, doc.page_count):
-        for w in doc[p].get_text("words"):
-            # words -> (x0, y0, x1, y1, text, block, line, word_no)
-            if w[4] == token:
-                return p, pymupdf.Rect(w[0], w[1], w[2], w[3])
-    return None, None
+def extract_heading_candidates(page, pno):
+    """Extract line-start `#N` heading candidates with typography metadata
+    (skipping ToC leader lines and unstyled wrapped continuation lines)."""
+    candidates = []
+    data = page.get_text("dict")
+    for block in data.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        lines = block.get("lines", [])
+        if not lines:
+            continue
+        block_sizes = [
+            float(s.get("size") or 0)
+            for ln in lines
+            for s in ln.get("spans", [])
+            if (s.get("text") or "").strip()
+        ]
+        min_block_size = min(block_sizes) if block_sizes else 0.0
+        for line_idx, line in enumerate(lines):
+            spans = [s for s in line.get("spans", []) if (s.get("text") or "").strip()]
+            if not spans:
+                continue
+            line_text = " ".join((s.get("text") or "").strip() for s in spans).strip()
+            if not line_text or LEADER_RE.search(line_text):
+                continue
+            tokens = line_text.split()
+            m = TASK_HEADING_RE.fullmatch(tokens[0])
+            if not m:
+                continue
+            first_span = spans[0]
+            span_flags = int(first_span.get("flags") or 0)
+            span_font = str(first_span.get("font") or "").lower()
+            span_size = float(first_span.get("size") or 0)
+            is_bold = bool(span_flags & 16) or ("bold" in span_font)
+            is_block_larger = min_block_size > 0 and span_size >= min_block_size + 1.0
+            if line_idx > 0 and not (is_bold or is_block_larger):
+                continue
+            bbox = line.get("bbox") or first_span.get("bbox")
+            if not bbox:
+                continue
+            candidates.append({
+                "num": int(m.group(1)),
+                "pno": pno,
+                "rect": pymupdf.Rect(bbox[0], bbox[1], bbox[2], bbox[3]),
+                "size": span_size,
+                "bold": is_bold,
+            })
+    return candidates
 
 
-def find_clip_box(page, below_y):
+def select_report_headings(candidates):
+    """Separate confident task headings from same-page and cross-page section
+    boundaries using pure typography bands (matching plangrid-mcp b814d2c):
+    - heading_size_floor = 0.75 * max_cand_size keeps smaller genuine headings
+      while excluding tiny sub-body notes (e.g., 9pt bold under 16pt bold).
+    - Boldness convention is computed only from candidates inside the size band
+      so out-of-band bold notes never suppress regular-weight headings.
+    - Same-page boundaries block preceding tasks from stealing a smaller
+      in-band heading's drawing; cross-page boundaries stop overflow search on
+      the following page from crossing any `#N` line.
     """
-    The clip box is a real drawn rectangle. Pick the plausible one lowest on the
-    page but still below the heading. Filtering by aspect and size keeps this
-    from matching table rules or photo frames.
+    if not candidates:
+        return [], [], []
+    max_cand_size = max(c["size"] for c in candidates)
+    heading_size_floor = 0.75 * max_cand_size
+    in_band = [
+        c for c in candidates
+        if max_cand_size <= 0 or c["size"] >= heading_size_floor
+    ]
+    has_band_bold = any(c["bold"] for c in in_band)
+    band_min_size = min(c["size"] for c in in_band) if in_band else 0.0
+    has_band_size_tier = (max_cand_size - band_min_size) >= 0.8
+
+    confident, same_page_bounds, cross_page_bounds = [], [], []
+    for c in candidates:
+        item = (c["num"], c["pno"], c["rect"])
+        cross_page_bounds.append(item)
+        if max_cand_size > 0 and c["size"] < heading_size_floor:
+            continue
+        same_page_bounds.append(item)
+        if has_band_bold:
+            if c["bold"]:
+                confident.append(item)
+        elif has_band_size_tier:
+            if c["size"] >= max_cand_size - 0.5:
+                confident.append(item)
+        else:
+            confident.append(item)
+
+    sort_key = lambda item: (item[1], item[2].y0, item[2].x0)
+    confident.sort(key=sort_key)
+    same_page_bounds.sort(key=sort_key)
+    cross_page_bounds.sort(key=sort_key)
+    return confident, same_page_bounds, cross_page_bounds
+
+
+def find_clip_box(page, below_y, above_y=None):
+    """
+    The clip box is a real drawn rectangle. Pick the highest plausible one
+    strictly below the heading and strictly above the next section boundary
+    (`above_y`, when present). Filtering by aspect and size keeps this from
+    matching table rules or photo frames.
     """
     best = None
     for dr in page.get_drawings():
         r = dr["rect"]
         if r.y0 < below_y:
+            continue
+        if above_y is not None and r.y1 > above_y:
             continue
         if not (90 < r.width < 340 and 55 < r.height < 280):
             continue
@@ -129,57 +218,100 @@ def main():
     args = ap.parse_args()
 
     doc = pymupdf.open(args.pdf)
-    items = json.load(open(args.items_from, encoding="utf-8"))
-    targets = [i["number"] for i in items]
+    try:
+        items = json.load(open(args.items_from, encoding="utf-8"))
+        targets = [i["number"] for i in items]
 
-    start = first_content_page(doc)
-    print(f"pages={doc.page_count}  content starts at page {start + 1} (auto-detected)")
+        start = first_content_page(doc)
+        print(f"pages={doc.page_count}  content starts at page {start + 1} (auto-detected)")
 
-    os.makedirs(args.out_dir, exist_ok=True)
-    dims, fallback, missing = {}, [], []
-    seen_hashes = {}  # sha1 of clip bytes -> first pin that produced it
-    duplicates = []
+        all_candidates = []
+        for p in range(start, doc.page_count):
+            all_candidates.extend(extract_heading_candidates(doc[p], p))
+        headings, same_page_bounds, cross_page_bounds = select_report_headings(all_candidates)
+        by_num = {}
+        for idx, (num, _, _) in enumerate(headings):
+            by_num.setdefault(num, []).append(idx)
 
-    for n in targets:
-        pno, hrect = find_heading(doc, n, start)
-        if pno is None:
-            missing.append(n)
-            continue
+        def next_boundary_after(pno, hrect):
+            for _bnum, bpno, brect in same_page_bounds:
+                if bpno == pno and brect.y0 > hrect.y0 + 0.5:
+                    return bpno, brect.y0
+            for _bnum, bpno, brect in cross_page_bounds:
+                if bpno > pno:
+                    return bpno, brect.y0
+            return None, None
 
-        page = doc[pno]
-        box = find_clip_box(page, hrect.y1)
-        used_fb = False
+        os.makedirs(args.out_dir, exist_ok=True)
+        dims, fallback, missing, collisions = {}, [], [], []
+        seen_hashes = {}  # sha1 of clip bytes -> first pin that produced it
+        duplicates = []
 
-        if box is None and pno + 1 < doc.page_count:
-            # overflow: clip pushed to the following page, no repeated heading
-            page = doc[pno + 1]
-            box = find_clip_box(page, 0)
-            used_fb = box is not None
+        for n in targets:
+            idxs = by_num.get(n)
+            if not idxs:
+                missing.append(n)
+                continue
+            if len(idxs) > 1:
+                # two PlanGrid tasks share this number: never guess which
+                # drawing is whose. The item has NO clip, so it goes through
+                # the same path as a missing clip (listed, checked by hand)
+                collisions.append({"number": n, "pages": [headings[i][1] + 1 for i in idxs]})
+                missing.append(n)
+                continue
+            _, pno, hrect = headings[idxs[0]]
+            next_pno, next_y0 = next_boundary_after(pno, hrect)
 
-        if box is None:
-            missing.append(n)
-            continue
+            page = doc[pno]
+            same_page_limit = next_y0 if next_pno == pno else None
+            box = find_clip_box(page, hrect.y1, same_page_limit)
+            used_fb = False
 
-        # inset by the border stroke so the frame line is not baked into the image
-        clip = pymupdf.Rect(box.x0 + 0.8, box.y0 + 0.8, box.x1 - 0.8, box.y1 - 0.8) & page.rect
-        pix = page.get_pixmap(clip=clip, matrix=pymupdf.Matrix(args.zoom, args.zoom))
-        name = f"item_{n}.jpg"
-        out_path = os.path.join(args.out_dir, name)
-        pix.pil_save(out_path, format="JPEG",
-                     quality=args.quality, optimize=True)
-        # Two pins must never share a clip. It happened in circulation once: two
-        # items carried byte-identical clips and one was therefore showing the
-        # wrong drawing (segment A1 for a pin on segment A2). Byte-hash every
-        # emitted clip and flag collisions loudly.
-        with open(out_path, "rb") as fh:
-            h = hashlib.sha1(fh.read()).hexdigest()
-        if h in seen_hashes:
-            duplicates.append((seen_hashes[h], n))
-        else:
-            seen_hashes[h] = n
-        dims[name] = [pix.width, pix.height]
-        if used_fb:
-            fallback.append(n)
+            if (
+                box is None
+                and pno + 1 < doc.page_count
+                and (next_pno is None or next_pno >= pno + 1)
+            ):
+                # overflow: clip pushed to the following page, strictly above any heading on it
+                next_page = doc[pno + 1]
+                next_page_limit = next_y0 if next_pno == pno + 1 else None
+                box = find_clip_box(next_page, 0.0, next_page_limit)
+                if box is not None:
+                    page = next_page
+                    used_fb = True
+
+            if box is None:
+                missing.append(n)
+                continue
+
+            # inset by the border stroke so the frame line is not baked into the image
+            clip = pymupdf.Rect(box.x0 + 0.8, box.y0 + 0.8, box.x1 - 0.8, box.y1 - 0.8) & page.rect
+            pix = page.get_pixmap(clip=clip, matrix=pymupdf.Matrix(args.zoom, args.zoom))
+            name = f"item_{n}.jpg"
+            out_path = os.path.join(args.out_dir, name)
+            pix.pil_save(out_path, format="JPEG",
+                         quality=args.quality, optimize=True)
+            # Two pins must never share a clip. It happened in circulation once: two
+            # items carried byte-identical clips and one was therefore showing the
+            # wrong drawing (segment A1 for a pin on segment A2). Byte-hash every
+            # emitted clip and flag collisions loudly.
+            with open(out_path, "rb") as fh:
+                h = hashlib.sha1(fh.read()).hexdigest()
+            if h in seen_hashes:
+                duplicates.append((seen_hashes[h], n))
+            else:
+                seen_hashes[h] = n
+            dims[name] = [pix.width, pix.height]
+            if used_fb:
+                fallback.append(n)
+    finally:
+        doc.close()
+
+    unresolved_candidates = (
+        sorted({c["num"] for c in all_candidates})
+        if (all_candidates and not headings)
+        else []
+    )
 
     os.makedirs(os.path.dirname(os.path.abspath(args.dims_out)) or ".", exist_ok=True)
     json.dump(dims, open(args.dims_out, "w", encoding="utf-8"), indent=1)
@@ -209,6 +341,7 @@ def main():
         print("  (Pillow missing; clip similarity not computed)")
     sim_path = os.path.join(os.path.dirname(os.path.abspath(args.dims_out)), "sheet_clip_similarity.json")
     json.dump({"near_identical": near, "byte_identical": duplicates,
+               "collisions": collisions, "unresolved_headings": unresolved_candidates,
                "threshold": args.near_threshold,
                "meaning": "near_identical pairs are pins at nearly the same spot on the same sheet; "
                           "the only clip-based evidence for a possible duplicate item"},
@@ -217,9 +350,18 @@ def main():
     print(f"extracted {len(dims)}/{len(targets)} sheet clips -> {args.out_dir}")
     print(f"  used overflow fallback : {fallback or 'none'}")
     print(f"  missing                : {missing or 'none'}")
+    print(f"  duplicate headings     : {collisions or 'none'}")
     print(f"  duplicate clips        : {duplicates or 'none'}")
     print(f"  near-identical clips   : {[(a, b) for a, b, _ in near] or 'none'}  (adjacent pins; see {os.path.basename(sim_path)})")
     print(f"  wrote {args.dims_out}")
+    if unresolved_candidates:
+        print(f"  WARNING: found {len(unresolved_candidates)} #N candidate(s) ({unresolved_candidates}) "
+              "that could not be resolved as confident headings.")
+    if collisions:
+        print("  WARNING: duplicate task headings in the PDF: "
+              + ", ".join(f"#{c['number']} (pages {', '.join(map(str, c['pages']))})" for c in collisions)
+              + ". No clip was cut for them (they are listed as missing) rather than guessing "
+              "which drawing belongs to which task.")
     if missing:
         print("  CHECK the missing items by hand before rendering.")
     if duplicates:

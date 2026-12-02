@@ -74,9 +74,20 @@ except Exception as e:
     print(f"INVALID JSON: {e}"); sys.exit(1)
 if isinstance(d, dict) and "tasks" in d:
     tasks = d["tasks"]
+    cov = d.get("coverage") or {}
     photos = sum(len(t.get("photos") or []) for t in tasks)
     served = sum(1 for t in tasks for ph in (t.get("photos") or []) if ph.get("download_url"))
-    print(f"{len(tasks)} tasks, {photos} photos ({served} with download_url)")
+    notes = []
+    proj = cov.get("project")
+    if isinstance(proj, dict) and (proj.get("address") or proj.get("custom_id")):
+        notes.append("project metadata ok")
+    dups = cov.get("duplicate_numbers")
+    if dups:
+        notes.append(f"DUPLICATE TASK NUMBERS: {sorted(dups.keys())}")
+    if cov.get("resync_required"):
+        notes.append("resync_required=true")
+    extra = f" [{'; '.join(notes)}]" if notes else ""
+    print(f"{len(tasks)} tasks, {photos} photos ({served} with download_url){extra}")
 elif isinstance(d, dict) and "sheets" in d:
     sheets = d["sheets"]
     titled = sum(1 for s in sheets if s.get("description"))

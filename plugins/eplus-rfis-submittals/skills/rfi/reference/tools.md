@@ -5,8 +5,27 @@ delivered as a managed connector; tools appear as
 `mcp__rfi-knowledge-hub__<tool>` (or
 `mcp__plugin_eplus-rfis-submittals_rfi-knowledge-hub__<tool>` if the plugin
 is ever bundled again). The four read tools are called only by the
-`rfi-researcher` agent; `show_rfi_graph` and `commit_approved_rfi` are called
-only from the main thread, the commit only as Step 4 of the skill describes.
+`rfi-researcher` agent; `show_rfi_graph` and the tracker tools are called
+only from the main thread. This plugin does not call `commit_approved_rfi`.
+
+## The knowledge base behind the tools
+
+The connector reaches the Hermes knowledge engine: an agent with file access
+to 82,000+ pages of extracted AEC technical documents (Core & Shell specs,
+program-specific documentation, product submittals, historical RFIs,
+submitted responses captured automatically from Procore / ACC by the CA
+tracker pipeline, and TIA/NEC codebooks), indexed as a graph. It
+can traverse dependencies across specs, drawings and building codes.
+
+**The graph matcher is LITERAL**: it matches query words against node
+labels, with no semantic understanding. Query quality lives or dies on
+keyword choice: topic nouns that would appear in document titles and spec
+language. Intent phrasing ("spec requirements", "prior RFI precedent",
+"clarification on"), project names, and CSI numbers in the query text seed
+the search on the wrong nodes and poison retrieval.
+
+The tool list is not fixed; check the session's tool list rather than
+assuming a count.
 
 ## Read tools (researcher only)
 
@@ -50,6 +69,16 @@ DISCOVER what exists on a topic.
   number, spec clause ("27 05 26-2.4"), RFI number, or device model across
   all projects.
 
+Submitted RFI and submittal responses are logged automatically by the CA
+tracker pipeline from Procore / ACC notification emails after submission
+(only responses that were actually submitted, never drafts) and published to
+Hermes (`/home/azureuser/rfi_engine/responses/<Client>/<Project Alias>/<Submittals|RFIs>/<Number>/`,
+with an `index.json` at the root that the knowledge graph ingests from), the
+SharePoint library `historical-ca-responses` on the EPLUS CA site, and the CA
+tracker ("View response" link per item and a "Responses" sheet). There is
+nothing for the user to log. Historical responses (including legacy entries
+under `rfis_approved`) are EPLUS precedent, never specification text.
+
 **Spec versions:** specification files exist as the baseline issue and an
 authoritative 2025-08 update. All three direct tools accept `spec_version`:
 `"latest"` (the 2025-08 update where one exists — default choice for
@@ -62,7 +91,7 @@ the file's `version` so citations can name it.
 - `show_rfi_graph(query, project_id=None)` — opens an interactive graph of
   the documents that mention a topic inline in the chat (needs a host with
   MCP Apps support; other hosts show only the text summary). The model never
-  sees the graph. Read-only.
+  sees the graph. Read-only. How to use it: [`map.md`](map.md).
   - `query`: 1–3 distinctive domain words ("card reader", "ductbank",
     "grounding bonding"), each matched separately as a substring of node
     labels. Filler words and "rfi" are dropped server-side. Max 200 chars.
@@ -77,14 +106,15 @@ the file's `version` so citations can name it.
 - `rfi_graph_data`, `rfi_graph_expand` — the widget's own helpers
   (`visibility: ["app"]`), hidden from the model. Never call them.
 
-## Write tool (main thread only)
+## Tracker tools (main thread, only when the user asks about the CA tracker)
 
-- `commit_approved_rfi(rfi_id, markdown_content, metadata, project_id="default")` —
-  writes an accepted RFI response to the knowledge base and triggers an
-  incremental background update to the knowledge graph. **Called without
-  asking, as Step 4 and the return path describe.** To users it is "logged
-  for EPLUS internal model alignment".
-  `rfi_id` carries the project code and the real number (`DFW02A-000555`).
-  Required metadata minimum: CSI section, subject, and date, plus `source`.
-  Never commit with empty metadata, under `default`, or with text marked
-  PENDING VERIFICATION.
+- `get_tracker_stats` — age, size and freshness of the CA tracker workbook.
+  Read-only.
+- `download_tracker` — returns a download link to the tracker, valid for
+  10 minutes. Present it to the user as a download link; do not re-fetch it
+  and do not paste it anywhere else. `rfi-researcher` never calls either
+  tool.
+
+The server may also still expose `commit_approved_rfi`, which is retired
+from this plugin — do not call it. Submitted responses are captured
+automatically from Procore / ACC after submission.

@@ -226,6 +226,7 @@ def main():
         f"| Near misses reported | {', '.join('#' + str(n) for n, _ in tri.get('near_miss', [])) or 'none'} |",
         f"| Possible duplicates, shared photo | {', '.join(f'#{a} and #{b}' for a, b in tri.get('possible_duplicates', [])) or 'none'} |",
         f"| Adjacent pins, near-identical clips | {', '.join(f'#{a} and #{b}' for a, b, _ in sim.get('near_identical', [])) or 'none'} |",
+        f"| Duplicate task headings, no clip cut | {', '.join('#' + str(x['number']) + ' (pages ' + ', '.join(map(str, x['pages'])) + ')' for x in sim.get('collisions', [])) or 'none'} |",
         "",
         "| Count | Value |",
         "|---|---|",
@@ -242,7 +243,7 @@ def main():
         f"| Valid sheet ref | {c['valid_sheet']} of {c['items']} |",
         f"| Sheet titles | {sum(1 for i in items if (i.get('sheet_description') or '').strip())} of {c['items']} items carry a sheet title"
         + ("" if all((i.get('sheet_description') or '').strip() for i in items) else
-           " (MISSING: the MCP pull returns no sheet list; fill sheet_titles in the client profile)") + " |",
+           " (MISSING on some sheets: fill sheet_titles in the client profile if PlanGrid has no title)") + " |",
         f"| Room recorded | {c['with_room']} of {c['items']} |",
         "",
         "| Drafting | Value |",
