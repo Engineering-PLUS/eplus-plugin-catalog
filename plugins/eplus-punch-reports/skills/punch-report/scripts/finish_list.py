@@ -13,7 +13,7 @@ data/items.json, data/triage.json) and writes:
   stdout              the same list as markdown, for the final message
 
 Why it exists (0.9.0): the report is built first with every decision at its
-house default, and the questions come after. Users fire and forget; a run that
+house default and delivered, and the questions come after. Users fire and forget; a run that
 asked before building sat waiting for an answer and never produced a draft
 (field result 2026-09-09: 47 minutes of waiting across three question rounds).
 Now the draft always exists, and this list is the whole of what is left, split
@@ -22,8 +22,10 @@ update_report.py command, so supplying a missing piece is a surgical re-render,
 not a rebuild.
 """
 import argparse
+import hashlib
 import json
 import os
+import re
 import sys
 
 START, END = "<!-- finish-list:start -->", "<!-- finish-list:end -->"
@@ -58,7 +60,19 @@ def missing(v):
 
 
 def refs(nums):
-    return ", ".join(f"#{n}" for n in nums)
+    return ", ".join(f"#{n}" if str(n).isdigit() else str(n) for n in nums)
+
+
+def refnum(m):
+    """12 for "#12"; a row the reviewer added in the sheet keeps its own ref (R1)."""
+    r = str(m.get("plangrid_ref") or "").lstrip("#")
+    return int(r) if r.isdigit() else r
+
+
+def row_names(master):
+    """One name per row, as the review sheet shows it: 12, R1, and "#7 (2)" for a second task numbered 7."""
+    nums = [refnum(m) for m in master]
+    return [f"#{n} ({nums[:i].count(n) + 1})" if n in nums[:i] else n for i, n in enumerate(nums)]
 
 
 def replace_block(text, block):
@@ -70,6 +84,13 @@ def replace_block(text, block):
     head, tail = (lines[0], lines[1] if len(lines) > 1 else "")
     # right under the H1, so the reviewer sees it first
     return f"{head}\n\n{START}\n{block}\n{END}\n{tail}"
+
+
+def imported(path, data):
+    with open(path, "rb") as f:
+        digest = hashlib.md5(f.read()).hexdigest()
+    return digest in load(os.path.join(data, "review_sheet.json"), {}).get("imported", []) \
+        + [r.get("md5") for r in load(os.path.join(data, "reviewed_docx.json"), {}).get("imported", [])]
 
 
 def main():
@@ -128,8 +149,9 @@ def main():
     # --- pin clips --------------------------------------------------------------
     counts = run.get("counts") or {}
     task_report = (run.get("inputs") or {}).get("task_report")
-    in_report = {int(str(m.get("plangrid_ref", "#0")).lstrip("#") or 0) for m in master}
-    clip_missing = [n for n in counts.get("clip_missing", []) if n in in_report]
+    in_report = {refnum(m) for m in master}
+    clip_missing = [n for n in dict.fromkeys(counts.get("clip_missing", [])) if n in in_report]
+    in_pdf = (run.get("clip_similarity") or {}).get("headings")     # None: clips cut before this was recorded
     tr_route = (run.get("inputs") or {}).get("task_report_route_detail") or {}
     if cfg.get("sheet_clips") is False:
         pass  # a report with no drawings (notes, or an empty fill-in report): no clips to ask for
@@ -141,12 +163,24 @@ def main():
             f"{where}: Save it, then put it in the project folder or upload it",
             '--task-report "<path to the Task Report PDF>"')
     elif not task_report:
-        add(blocking, "Drawing pin clips", f"none: no PlanGrid Task Report PDF was available, so all "
+        add(blocking, "Drawing pin clips", f"none: no readable PlanGrid Task Report PDF was available, so all "
             f"{len(master)} items read '(no pin clip)'. Export the Task Report from PlanGrid, put it in the "
             "project folder or upload it", '--task-report "<path to the Task Report PDF>"')
+    elif clip_missing and in_pdf is not None and not in_report & set(in_pdf) \
+            and set(clip_missing) >= {n for n in in_report if isinstance(n, int)}:
+        add(blocking, "Drawing pin clips", f"none: {os.path.basename(task_report)} has no page for any of the {len(master)} "
+            "items, so it is another walk's export or one from before these pins. Export the Task Report of this walk from "
+            "PlanGrid, put it in the project folder or upload it", '--task-report "<path to the Task Report PDF>"')
     elif clip_missing:
         add(review, "Drawing pin clips", f"no clip for {refs(clip_missing)} in {os.path.basename(task_report)}; "
-            "a newer Task Report export may carry them", '--task-report "<newer Task Report PDF>"')
+            "a task that is not placed on a sheet has no drawing; for the others a newer Task Report export may hold it", '--task-report "<newer Task Report PDF>"')
+
+    # extract_sheet_clips.py keeps the drawing of a pin the current PDF does not hold. Right for a
+    # job of several visits; wrong when the earlier PDF was another job's or older than the pin's place.
+    older = [n for n in (run.get("clip_similarity") or {}).get("kept_from_earlier") or [] if n in in_report]
+    if older and task_report and cfg.get("sheet_clips") is not False:
+        add(review, "Drawings from an earlier Task Report", f"the drawings for {refs(older)} come from an earlier Task Report, "
+            f"not {os.path.basename(task_report)}; check they are current", '--task-report "<Task Report PDF with these pins>"')
 
     # --- scope decisions made by default ------------------------------------------
     deleted = [i["number"] for i in items if i.get("deleted_in_plangrid")]
@@ -158,22 +192,53 @@ def main():
         else:
             add(review, "Pins deleted in PlanGrid", f"{refs(deleted)} left out (the default), so the report's "
                 "numbering skips them; keep them, bannered, to match PlanGrid", "--deleted-pins keep")
-    near = [n for n, _ in triage.get("near_miss", [])]
+    near = [n for n, _ in triage.get("near_miss", []) if n in in_report]
     if near:
         add(review, "Near-miss record-only notes", f"{refs(near)} look like record-only notes but did not match a "
             "drop phrase exactly, so they are in the report", f"--drop {','.join(str(n) for n in near)}")
-    dups = triage.get("possible_duplicates") or []
+    dups = [(a, b) for a, b in triage.get("possible_duplicates") or [] if a in in_report and b in in_report]
     if dups:
         add(review, "Possible duplicates", "; ".join(f"#{a} and #{b} share a photo" for a, b in dups)
             + ". Merge or drop one if they are the same condition", f"--drop <N>")
-    pin_dates = counts.get("pin_dates") or []
+    # the renderer falls back to a photo's date, then to the only walk date, then prints N/A
+    undated = [refnum(m) for m in master if not m.get("date_recorded") and not m.get("blank")]
+    if undated:
+        add(review, "Items nobody dated", f"{refs(undated)} show the date of their photos or the walk, or N/A when there is "
+            "neither" + ("" if isinstance(cfg.get("inspection_date"), str) and cfg["inspection_date"][:1].isdigit()
+                         else "; give the walk date (one date for all: --set inspection_date; several: in the notes or the sheet)"))
+    # the days of the items in the report; run.json counts every pin of the pull, the deleted ones too
+    shown = {re.sub(r"^(\d\d)/(\d\d)/(\d{4})$", r"\3-\1-\2", str(m.get("date_recorded") or "").strip()) for m in master}
+    pin_dates = sorted(d for d in shown if re.fullmatch(r"\d{4}-\d\d-\d\d", d))
+    walks = cfg.get("inspection_date") if isinstance(cfg.get("inspection_date"), list) else []
+    empty = [d for d in walks if d not in shown]
+    if empty and len(empty) < len(walks) and not undated and sources.get("inspection_date") == "plangrid":
+        add(review, "A walk date without items", f"{', '.join(empty)} is on the cover and in the file name, and no item in the "
+            "report is from that day", "--set inspection_date=" + ",".join(d for d in walks if d in shown))
     if len(pin_dates) > 1 and not (cfg.get("visit_sections") or cfg.get("visit_breaks")):
-        add(review, "Two or more walk dates", f"{', '.join(pin_dates)}: one flat list, each item dated; "
+        add(review, "Two or more walk dates", f"{', '.join(pin_dates)}: one flat list, "
+            + ("each item dated; " if not undated else "the items that have a date show it; ") +
             "add a 'Site Visit N' heading per date if wanted", "--set visit_sections=by_date")
+
+    if cfg.get("visit_sections") == "by_date" and not cfg.get("visit_breaks"):
+        from verify_report import visits_by_date
+        mixed = visits_by_date(master)[1]
+        if mixed:
+            add(review, "No 'Site Visit' headings", "the items of one date do not stand together ("
+                + ", then ".join(a + (f" to {b}" if b != a else "") + f" of {day}" for day, a, b in mixed[:8])
+                + (", ..." if len(mixed) > 8 else "") + "), and a heading at every change of date would state visits that never took "
+                "place. Each item still shows its date. For the headings, give the items of one date Order numbers next to each other in "
+                "the review sheet; for a flat list, turn them off", "--set visit_sections=none")
+
+    if isinstance(cfg.get("visit_breaks"), list) and cfg["visit_breaks"]:
+        from verify_report import visits_by_breaks
+        for note in visits_by_breaks(cfg["visit_breaks"], master, items)[1]:
+            add(review, "Visit headings to check", f"{note}. The headings are visit_breaks in build/report.config.json; the order is the "
+                "Order column of the review sheet")
 
     # --- items to review ------------------------------------------------------------
     def nums(pred):
-        return [int(m["plangrid_ref"].lstrip("#")) for m in master if pred(m)]
+        return [n for n, m in zip(names, master) if pred(m)]
+    names = row_names(master)
     protected = ("user_reviewed", "reviewer_final")
     low = nums(lambda m: str(m.get("confidence") or "").lower() == "low" and m.get("origin") not in protected)
     undet = nums(lambda m: str(m.get("origin") or "") == "undetermined")
@@ -189,8 +254,61 @@ def main():
         add(review, "Wording inferred from photos", f"{refs(inferred)} had no usable note; the description "
             "states what the photos show", '--item <N> --description "..."')
     if nophoto:
+        rows_added = not any(str(n).isdigit() for n in nophoto)
         add(review, "Items without photos", f"{refs(nophoto)} carry an empty photo grid to paste into in Word; "
-            "or remove the grid", "--item <N> --photo-mode none")
+            "or remove the grid" + (" there" if rows_added else " (for an added row, R1 and so on, in Word)" if any(not str(n).isdigit() for n in nophoto) else ""),
+            "" if rows_added else "--item <N> --photo-mode none")
+
+    gone = nums(lambda m: any(not os.path.isfile(os.path.join(build, "thumbs_uniform", os.path.basename(p)))
+                              for p in m.get("photo_paths") or []))
+    if gone:
+        add(blocking, "Photos that could not be placed", f"{refs(gone)} read '[image unavailable]' where a photo belongs; "
+            "get the photo back (the data pass fetches and sizes it) or paste it in Word")
+    # found by the data pass, and until 0.9.19 only printed there
+    unread = [(i["number"], p) for i in items for p in i.get("photos_unreadable") or [] if i["number"] in in_report]
+    phone = [(n, p) for n, p in unread if p.lower().endswith((".heic", ".heif"))]
+    if phone:
+        add(blocking, "iPhone photos that could not be read", "; ".join(f"#{n} {p}" for n, p in phone)
+            + ": left out of the report, they could not be opened here. Save them as JPG and upload those, or paste them in "
+            "Word; get a photo again if it does not open on your side either")
+    if len(unread) > len(phone):
+        add(blocking, "Photos that could not be read", "; ".join(f"#{n} {p}" for n, p in unread if (n, p) not in phone)
+            + ": left out of the report, the file cannot be opened (damaged, or only partly copied). Get the photo again, "
+            "or paste it in Word")
+    lost = sorted({n for n, _ in triage.get("missing_photos") or [] if n in in_report})
+    if lost:
+        add(blocking, "Photos missing from the pull", f"{refs(lost)} list photos whose files never arrived; "
+            "run the photo download again or paste them in Word")
+    absent = triage.get("not_in_pull") or []
+    if absent:
+        add(blocking, "Pins you asked for that are not here", f"{refs(absent)} are in the scope but not in what PlanGrid "
+            "returned; check the numbers, or the pull was too narrow")
+    # counted in the report itself: one of the two may be deleted in PlanGrid or left out
+    shared = [n for n in sorted(in_report, key=str) if [refnum(m) for m in master].count(n) > 1]
+    if shared:
+        add(review, "Two PlanGrid tasks with one number", f"{refs(shared)}: both are in the report, each with its own "
+            "text; renumber one in PlanGrid")
+    for f in sorted(os.listdir(build)) if os.path.isdir(build) else []:
+        if "-Review-edited-" in f and f.endswith(".xlsx") and not imported(os.path.join(build, f), data):
+            add(review, "An edited review sheet was never imported", f"build/{f} holds edits that are not in the report; "
+                f"python3 scripts/review_sheet.py import build build/{f} brings them in")
+    for a in load(os.path.join(build, "rendered.json"), {}).get("aside", []):
+        f = os.path.join(build, a["file"])
+        if not a.get("edited") or not os.path.isfile(f) or imported(f, data):
+            continue
+        if "-Cover-edited-" in a["file"]:
+            add(review, "A cover edited in Word was set aside", f"build/{a['file']} holds edits that are not on the cover; "
+                "copy them onto it in Word, then delete that file")
+        else:
+            add(review, "A report edited in Word was set aside", f"build/{a['file']} holds edits that are not in the report; "
+                f"python3 scripts/import_reviewed_docx.py build/{a['file']} brings them in")
+    # a photo pasted in Word has no way back into the pull; its file stays until somebody placed it
+    for r in load(os.path.join(data, "reviewed_docx.json"), {}).get("imported", []):
+        waiting = [p for p in r.get("pasted") or [] if os.path.isfile(os.path.join(pipe, p["file"]))]
+        if waiting:
+            add(review, "Photos pasted in Word", f"{r['file']} had "
+                + "; ".join(f"{p['file']} on '{p['item']}'" for p in waiting)
+                + ", and the pipeline cannot place them: paste them into this version in Word, then delete the file(s)")
 
     # --- verification and delivery -------------------------------------------------
     if run and not (run.get("output") or {}).get("verified"):
@@ -220,7 +338,8 @@ def main():
     if not blocking and not review:
         lines += ["Nothing outstanding: every cover fact is supplied, clips are in, and the draft verified.", ""]
     lines.append("Each command re-renders only what changed, verifies, and (with `--deliver`) delivers "
-                 "the next version beside the earlier one.")
+                 "the next version; the earlier one moves into the new package. Only the answers to the questions asked "
+                 "right after the delivery, in the same run, go into that version (`--deliver --fill-in`).")
     block = "\n".join(lines)
 
     os.makedirs(build, exist_ok=True)
@@ -237,8 +356,8 @@ def main():
     print(block)
     if paperwork:
         # Field results 2026-10-06: two runs reached package.py with template text left
-        # and were refused; listing it after every render gets it written before the questions.
-        print("\nPAPERWORK TO WRITE before the questions (package.py refuses to deliver until it is done):")
+        # and were refused; listing it after every render gets it written in time.
+        print("\nPAPERWORK TO WRITE before the delivery (package.py refuses to deliver until it is done):")
         for p in paperwork:
             print(f"  - {p}")
     return 0

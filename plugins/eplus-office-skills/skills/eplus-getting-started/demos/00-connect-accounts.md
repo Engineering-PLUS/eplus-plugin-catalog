@@ -18,9 +18,9 @@ Two facts to keep straight:
 - The video library connector needs a sign-in too, so the video cannot depend
   on it. It ships inside this skill at `assets/videos/connectors-and-updates.mp4`.
   In bash the skill folder is at a fixed path inside the session mount:
-  `/sessions/<session>/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-office-skills/skills/eplus-getting-started`
-  where `<session>` is the one name `ls /sessions` prints. `.local-plugins`
-  is a hidden folder: a plain `ls` of the mount shows only `outputs` and
+  `$HOME/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-office-skills/skills/eplus-getting-started`.
+  `$HOME` is this session's own folder; do not look for it in `ls /sessions`,
+  which lists every session on the machine. `.local-plugins` is a hidden folder: a plain `ls` of the mount shows only `outputs` and
   `uploads`, and that does not mean the skill folder is missing. Never search
   for the file with `find`; use the path.
 
@@ -63,11 +63,11 @@ Two facts to keep straight:
      `https://220221.sharepoint.com/:v:/s/EPUVideoLibrary/IQATR-UbI3j-R7BTwLCDtElTAbD6rVU6nwD_4FMzE0F6Nuk?e=oVSQt3`.
      If it plays, the player and transcript appear in the chat.
    - If that tool is absent or errors (it needs its own sign-in), use the
-     file. One bash call, exactly this, with `<session>` from `ls /sessions`:
+     file. One bash call, exactly this:
 
      ```bash
-     S=/sessions/<session>/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-office-skills/skills/eplus-getting-started
-     cp "$S/assets/videos/connectors-and-updates.mp4" /sessions/<session>/mnt/outputs/Connectors-and-updates.mp4 && ls -la /sessions/<session>/mnt/outputs/Connectors-and-updates.mp4
+     S="$HOME/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-office-skills/skills/eplus-getting-started"
+     cp "$S/assets/videos/connectors-and-updates.mp4" "$HOME/mnt/outputs/Connectors-and-updates.mp4" && ls -la "$HOME/mnt/outputs/Connectors-and-updates.mp4"
      ```
 
      Then show it with `present_files`, giving the outputs folder's Windows
@@ -86,7 +86,12 @@ Two facts to keep straight:
    and come back to it; if the Connect button won't take, tell Victor." Do
    not ask their name: carry on without one (the page is then built without
    a name, and greetings leave the name out).
-6. Keep this card for their page; demo 1 writes it into the cards file first,
+6. Say what is connected and nothing more: you have checked Microsoft 365
+   only, so never say that all their connectors are signed in. If your context
+   names organization connectors that have no tools in this session, add one
+   line: "<names> still need a Connect click under Settings, Connectors, if you
+   use them."
+7. Keep this card for their page; demo 1 writes it into the cards file first,
    since the file does not exist yet: title "Your accounts", what "Once you've
    signed in under Settings, Connectors, I can use your Microsoft 365 (mail,
    calendar, Teams, SharePoint), the video library and the EPLUS project
@@ -97,5 +102,5 @@ Two facts to keep straight:
 ## Close
 
 - What you just saw: "I checked who you are through your Microsoft 365
-  account, and your connectors are signed in."
+  account, which is connected." (Leave out the last part if it is not.)
 - Try saying: "Who am I signed in as?" / "Find my meetings this week."

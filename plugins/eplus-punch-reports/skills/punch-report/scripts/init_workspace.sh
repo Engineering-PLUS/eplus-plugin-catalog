@@ -18,7 +18,10 @@
 #      into <workspace>/ so that <workspace>/_pipeline/CLAUDE.md,
 #      <workspace>/client-profile.json and <workspace>/README.md exist.
 #      Files already present are never overwritten (a second run on the same
-#      workspace keeps the filled-in CLAUDE.md, config and profile).
+#      workspace keeps the filled-in CLAUDE.md, config and profile). With a
+#      package, a file that is still the blank template gives way to the
+#      package's own, and a document the package predates (client-profile.json,
+#      README.md, HANDOFF.md, the logs) is filled from the template and named.
 #      The stamped tree is made writable straight away (see 3), before step 2
 #      creates _pipeline/scripts inside it.
 #   2. Refreshes <workspace>/_pipeline/scripts/ and _pipeline/covers/ (the
@@ -70,10 +73,14 @@ WS="$(cd "$WS" && pwd)"
 if [ -n "$PKG" ]; then
     [ -f "$PKG" ] || { echo "ERROR: package $PKG not found" >&2; exit 1; }
     [ -n "$PY" ] || { echo "ERROR: --from-package needs a python interpreter to unzip" >&2; exit 1; }
-    "$PY" - "$PKG" "$WS" <<'PYUNZIP' || exit 1
-import os, sys, zipfile
-pkg, ws = sys.argv[1], sys.argv[2]
+    "$PY" - "$PKG" "$WS" "$SKILL/template" <<'PYUNZIP' || exit 1
+import filecmp, json, os, shutil, sys, zipfile
+pkg, ws, tpl = sys.argv[1:4]
 n = 0
+def untouched(target, name):
+    """The workspace file is still the template's, so the package's is the real one."""
+    blank = os.path.join(tpl, name)
+    return os.path.isfile(blank) and filecmp.cmp(blank, target, shallow=False)
 with zipfile.ZipFile(pkg) as z:
     for info in z.infolist():
         name = info.filename
@@ -87,12 +94,37 @@ with zipfile.ZipFile(pkg) as z:
             os.makedirs(target, exist_ok=True)
             continue
         if os.path.exists(target):
-            continue
+            if not untouched(target, name):
+                continue
+            os.chmod(target, 0o644)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with z.open(info) as src, open(target, "wb") as dst:
             dst.write(src.read())
         n += 1
 print(f"package      : {os.path.basename(pkg)} -> {n} files unpacked (existing files kept, scripts skipped)")
+# a package from before the template had these still has to open
+for name in ("client-profile.json", "README.md", "_pipeline/handoff/HANDOFF.md", "_pipeline/PROCESS-LOG.md",
+             "_pipeline/ISSUES-LIST.md", "_pipeline/LESSONS-LEARNED.md"):
+    target = os.path.join(ws, name)
+    if not os.path.exists(target) and os.path.isfile(os.path.join(tpl, name)):
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(os.path.join(tpl, name), target)
+        print(f"  [FILLED] {name} (blank, from the current template; this package is older than it)")
+# A package from before 0.9.19 does not say what its report was rendered from: the data it came with.
+# package.py compares with that, so a change made here is never delivered before it is rendered.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(tpl), "scripts"))
+from package import render_inputs
+state_path = os.path.join(ws, "_pipeline", "build", "rendered.json")
+try:
+    with open(state_path, encoding="utf-8") as f:
+        state = json.load(f)
+except (OSError, ValueError):
+    state = {}
+if "inputs" not in state and os.path.isfile(os.path.join(ws, "_pipeline", "data", "drafted_items.json")):
+    state["inputs"] = render_inputs(ws)
+    with open(state_path, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
 PYUNZIP
     mode="re-run from package"
 else

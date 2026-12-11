@@ -13,7 +13,7 @@
 #
 # Python: requirements.txt beside this script. Tries a plain pip install first,
 # then --break-system-packages (Debian/Ubuntu images refuse the plain form),
-# then --user. Node: npm install in this directory, driven by package.json.
+# then --user. pillow-heif (iPhone .heic photos) is installed on its own and may fail. Node: npm install in this directory, driven by package.json.
 set -u
 cd "$(dirname "$0")"
 
@@ -70,6 +70,20 @@ else
     fi
     node -e 'require("docx")' >/dev/null 2>&1 && ok "require('docx')" || bad "require('docx') still fails"
 fi
+
+# --- iPhone photos ----------------------------------------------------------
+# .heic photos only (heic_to_jpg.py): last and on its own, so that it never holds up the rest.
+heif() { "$PY" -c "import pillow_heif" >/dev/null 2>&1; }
+pip_heif() { "$PY" -m pip install --quiet --disable-pip-version-check --retries 1 --timeout 10 "$@" "pillow-heif>=0.22" 2>&1; }
+if ! heif; then
+    said=$(pip_heif) || case "$said" in
+        *externally-managed*) pip_heif --break-system-packages >/dev/null || pip_heif --user >/dev/null || true ;;
+        *"ermission denied"*) pip_heif --user >/dev/null || true ;;
+    esac
+    "$PY" -c "from PIL import Image" >/dev/null 2>&1 || bad "Pillow no longer loads after installing pillow-heif"
+fi
+heif && ok "import pillow_heif (iPhone .heic photos)" \
+    || echo "  [NOTE] pillow-heif did not install: iPhone .heic photos will be left out of the report and named"
 
 echo
 if [ "$fail" -gt 0 ]; then

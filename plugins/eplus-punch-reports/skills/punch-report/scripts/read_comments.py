@@ -111,33 +111,32 @@ def load_anchors(z):
     open_ids = set()
     heading = None
 
-    for p in body.iter(W + "p"):
-        style = p.find(f"{W}pPr/{W}pStyle")
-        style_val = style.get(W + "val") if style is not None else ""
-        is_heading = bool(style_val) and style_val.lower().startswith("heading")
-
-        text_here = squash(para_text(p))
-        if is_heading and text_here:
-            heading = text_here
-
-        # Walk this paragraph's descendants in order so anchors and runs interleave
-        # correctly. A comment that opens and closes mid-paragraph gets only its
-        # own span, not the whole paragraph.
-        for el in p.iter():
-            tag = el.tag
-            if tag == W + "commentRangeStart":
-                cid = el.get(W + "id")
-                open_ids.add(cid)
-                spans.setdefault(cid, {"parts": [], "heading": heading})
-            elif tag == W + "commentRangeEnd":
-                open_ids.discard(el.get(W + "id"))
-            elif tag == W + "t" and open_ids:
-                for cid in open_ids:
-                    spans[cid]["parts"].append(el.text or "")
-            elif tag == W + "commentReference":
-                # A zero-length anchor still tells us where the comment sits.
-                cid = el.get(W + "id")
-                spans.setdefault(cid, {"parts": [], "heading": heading})
+    # One walk over the whole body, so anchors and runs interleave correctly: a
+    # comment that opens and closes mid-paragraph gets only its own span, a range
+    # that starts BETWEEN paragraphs (the format allows it) is seen, and text in a nested text box counts once.
+    for el in body.iter():
+        tag = el.tag
+        if tag == W + "p":
+            style = el.find(f"{W}pPr/{W}pStyle")
+            style_val = style.get(W + "val") if style is not None else ""
+            text_here = squash(para_text(el))
+            if style_val and style_val.lower().startswith("heading") and text_here:
+                heading = text_here
+            for cid in open_ids:
+                spans[cid]["parts"].append(" ")   # the paragraph break, or words run together
+        elif tag == W + "commentRangeStart":
+            cid = el.get(W + "id")
+            open_ids.add(cid)
+            spans.setdefault(cid, {"parts": [], "heading": heading})
+        elif tag == W + "commentRangeEnd":
+            open_ids.discard(el.get(W + "id"))
+        elif tag == W + "t" and open_ids:
+            for cid in open_ids:
+                spans[cid]["parts"].append(el.text or "")
+        elif tag == W + "commentReference":
+            # A zero-length anchor still tells us where the comment sits.
+            cid = el.get(W + "id")
+            spans.setdefault(cid, {"parts": [], "heading": heading})
 
     return {cid: {"anchor_text": squash("".join(v["parts"])), "heading": v["heading"] or ""}
             for cid, v in spans.items()}

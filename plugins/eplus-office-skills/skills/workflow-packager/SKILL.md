@@ -1,7 +1,7 @@
 ---
 name: workflow-packager
 user-invocable: false
-description: Use this skill whenever a conversation is heavily loaded with attached documents — several office files (docx, xlsx, pdf) attached at once, or large volumes of extracted document content dominating the conversation. Strong signals are 3 or more attachments in one message, long extracted tables or spec text, a structured prompt accompanying a document dump, or the user mentioning they've run this same request before or reuse a saved prompt. When these signals appear, complete the user's task first, then ask whether this is a workflow they'd like to make repeatable.
+description: Load this before answering any message that comes with 3 or more attached files (docx, xlsx, pdf), and whenever someone reuses a saved prompt, says they do this every week or month, or pastes long template or spec text with a structured request. Do the task first and in full; this skill then adds one short closing question offering to save the prompt and the files that never change as a reusable skill. It also covers building that skill when they say yes, or when they ask to turn this conversation into a skill.
 ---
 
 # Workflow Packager — turn repeated prompts + files into skills
@@ -25,6 +25,14 @@ When these are present, assume the workflow-packaging offer applies
 even if the user hasn't said the task is recurring — the ask in Rule 3
 is a question, not a claim. If there are only 1–2 attachments and the
 task reads as one-off, stay silent.
+
+**Stay silent too when an EPLUS skill did the work**: `/rfi`,
+`/contract-document-review`, `/pdf-stamping`, `/punch-report`,
+`/punch-history`, or any other workflow from an EPLUS plugin (`eplus-branding`
+does not count: it only styles a document). Those workflows are
+already packaged and kept up to date by the EPLUS team; a personal copy would
+miss their fixes. If the user wants one of them to work differently, offer to
+log it as a change request instead.
 
 ## Rule 3: ask the question (once, briefly)
 

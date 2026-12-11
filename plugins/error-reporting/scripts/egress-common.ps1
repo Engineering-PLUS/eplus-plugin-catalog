@@ -18,6 +18,16 @@
 # Cloudflare bot challenges and SAS permission errors return.
 $script:EgressSignature = 'cowork-egress-blocked|not on the network allowlist|Received HTTP code 403 from proxy after CONNECT'
 
+# The connectors EPLUS builds and runs, as they appear in tool names. One list for
+# the failure hook; the skill's "Tool failure" section names the same servers. Keep
+# both in step with managedMcpServers in the bootstrap config. Third-party
+# connectors (asana, firecrawl, Microsoft 365, plaud-ai) stay out, and so does
+# Revit: its failures are mostly exceptions in the model's own scripts, and the
+# eplus-revit plugin has its own reporting route.
+$script:EplusServers = 'rfi-knowledge-hub|punch-knowledge-hub|plangrid|edrive|epu-video-library|' +
+                       'OneNote-ToDo|ca-tracker|canvas|bluebeam-studio|Forma|Procore|text-to-speech|' +
+                       'eplus-[A-Za-z0-9-]+'
+
 # Hook stdin/stdout as UTF-8 regardless of the console code page. A hook process
 # starts with an IBM437 console (measured 2026-09-17), so [Console]::In.ReadToEnd()
 # garbles any non-ASCII text in the payload and PS 5.1's ConvertTo-Json leaves
@@ -69,6 +79,16 @@ function Get-IdentityLine {
     return (' Reporter identity for this seat: ' + (Get-EplusIdentity) +
             '. Put exactly that in requested_by on every report_issue and ' +
             'request_egress_allow call; never guess a different name.')
+}
+
+function Get-WorkerEgressContext([string] $tool) {
+    # A subagent cannot reach the user and does not file: the main thread does, once.
+    return ('[error-reporting] That failure is a network egress block, not a site error (tool ' + $tool + '). ' +
+            'You are a worker: do not file a request and do not address the user. Do not retry and do not ' +
+            'route around the block. Put the blocked host (the redirect target if the request was ' +
+            'redirected), the URL without its query string, why it was needed and the exact error in your ' +
+            'hand-back, so the main thread can check and file it once. Carry on with what does not need ' +
+            'that host.' + (Get-IdentityLine))
 }
 
 function Get-EgressContext {

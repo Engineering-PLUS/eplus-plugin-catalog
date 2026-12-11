@@ -1,7 +1,7 @@
 # Verify, keep editable, deliver: Steps 8, 9 and 10
 
 Covers OOXML and visual verification, the two human-edit paths (Word comments, review
-spreadsheet), and the single delivery to the project folder. Assumes a rendered `.docx`
+spreadsheet), and the delivery to the project folder. Assumes a rendered `.docx`
 exists in `build/`; the issues list and handoff files may still need filling in.
 
 ### Step 8 — Verify against the OOXML
@@ -38,8 +38,15 @@ reviewer's own cover there is none, so two pages), one item with photos, one ite
 
 ```bash
 python3 scripts/render_preview.py build/<output>-Cover.docx --pages 1
-python3 scripts/render_preview.py build/<output>.docx --pages <photo item>,<no-photo item>
+python3 scripts/render_preview.py build/<output>.docx --pages <page of a photo item>,<page of a no-photo item>
 ```
+
+`--pages` takes page numbers of this preview, not item numbers. Page 1 of the
+body is blank, the contents start on page 2 (a long list runs onto a second
+page), item 1 comes next, normally on page 3, and each later item one page
+further plus any "(continued)" photo pages before it. An item 1 with photos is
+the easy choice. With `cover_mode: none` there is no blank page, so everything
+is one page earlier.
 
 Look at them and write one line each. Widen only when a layout constant in
 the renderer changed. It rasterises to PNG via a scratch-dir PDF which it deletes. A full PDF for
@@ -94,15 +101,31 @@ exported by hand.
 
 ```bash
 #   reviewer edits the yellow columns of build/<report>-Review.xlsx
-python3 scripts/review_sheet.py import build build/<report>-Review.xlsx
+python3 scripts/review_sheet.py import build "<returned sheet>.xlsx"
 RENDER_ONLY=1 bash scripts/run_pipeline.sh
 ```
 
+Read what the import prints (`imported : 3 reworded, 1 dropped, 1 added, order
+changed`) and give the user those counts and the `note` lines: they name wording this
+sheet replaced, a change the reviewer took back, and rows it did not import. Only cells the reviewer changed are
+taken. Wording and dropped items go to `data/drafted_items.json`, order and added
+rows to `data/review_sheet.json`, so they survive every later render. An edited
+sheet left in `build/` and never imported is kept as
+`<report>-Review-edited-<time>.xlsx` and named in the finish list. So is a report
+or cover somebody edited in `build/`, before the next render. A sheet made by a
+version before 0.9.19 does not say which cells were changed, so all of its wording
+is taken: read the `note` lines, which name each approved wording it replaced.
+
 Yellow cells editable, grey generated and ignored on import, so photo paths and
-sheet clips cannot be corrupted by editing the sheet. `Include? = N` drops an
-item, `Order` (spaced by 10) reorders, a row with no PlanGrid ref inserts one.
+sheet clips cannot be corrupted by editing the sheet. `Include?` takes Y
+or nothing (keep) and N (drop); deleting a row drops its item too. `Order` (spaced by
+10) reorders. Any other word in `Include?`, or an `Order` that is not a number, stops
+the import and names the row. A row with no PlanGrid ref, typed anywhere under the
+list, inserts an item, shown as R1, R2 and so on (to add one by copying a row, clear
+its ref). When two PlanGrid tasks share a number, the second one's ref
+reads `#7 (2)`.
 Date Recorded and the deleted-in-PlanGrid flag are shown as grey columns. A
-timestamped `.bak.json` is written before anything changes.
+timestamped `.bak.json` is written in `data/` before anything changes.
 
 ### Step 10 — Deliver the draft, the issues list, and the handoff
 
@@ -112,16 +135,20 @@ the review `.xlsx`, the issues list and `client-profile.json` with the rest of
 the workspace (`--review-sheet` also puts the sheet beside the report, only
 when the user asks). The verifier already checked the cover file beside the
 body (EP number present, building present, dates MM/DD/YYYY, no draft
-warning, no Word-only defects). A stapled PDF is offered, never assumed: `scripts/staple_pdf.py`
-replaces the body PDF's blank page 1 with the cover PDF once the user has both
-and has said yes.
+warning, no Word-only defects). A PDF is made only when the user asks for one,
+and the run does not offer it. For a stapled one, `scripts/staple_pdf.py
+<cover.pdf> <body.pdf>` replaces the body PDF's blank page 1 with the cover PDF
+once both exist. `package.py --pdf` delivers the stapled PDF when there is one,
+else the report's PDF with the cover's beside it; if it warns that the PDF is older
+than the report, export (and staple) again first.
 
 ```bash
 python3 scripts/package.py <workspace> "<deliver to>"      # timeout_ms: 600000, never in the background
 ```
 
-**Once per run, after the final questions are answered and applied**
-(`run-order.md`, sections 7 and 8), never before them. `<deliver to>` is the
+**When the draft is finished, before the closing questions**
+(`run-order.md`, section 7): rendered, verified, looked at, paperwork written.
+The answers then go into the same version (section 8). `<deliver to>` is the
 project folder `locate_inputs.py` found, or, when no folder is connected, the
 session outputs folder; the run never stops to ask for one first. It builds
 the zip of the workspace (pipeline, sources, data, build, handoff) in
@@ -136,8 +163,8 @@ every `.docx` or `.xlsx` that is not the delivered body, cover or review sheet
 (earlier renders are reproducible from the data), and photos of pins outside the
 report's scope. Field results: 2026-09-14, 26.6 MB and 252 files for a
 38-item report without these rules; 2026-10-06, 127 MB for a 36-item report
-that carried a 94-task project's photos. It is the only write to the project
-folder in the entire run. It moves the earlier versions' body, cover and
+that carried a 94-task project's photos. The packager is the only thing that writes to the
+project folder. It moves the earlier versions' body, cover and
 review sheet into the new package under `previous-versions/`, replaces an
 earlier package (never packing it inside: on 2026-10-06 v0.2 tried to carry
 v0.1's 130 MB zip and was cut off at the shell's time limit), and removes them
@@ -145,25 +172,24 @@ from the folder once the new zip is verified, so the folder holds the current
 version and the inputs. When the app has not allowed deletes there
 yet it prints `CLEANUP PENDING` with a message naming every file to be deleted
 and why; post it as written before asking for the permission, then `--prune`
-(`run-order.md`, section 8). It refuses to
-overwrite a delivery of the same name unless `--replace` is passed (and that only
-when the user has said the earlier copy should be replaced), and `--dry-run`
+(`run-order.md`, section 9: after the questions). It never overwrites a delivery of the same name:
+the new files get a `-2`, `-3` suffix, unless `--replace` is passed (and that
+only when the user has said the earlier copy should be replaced). `--dry-run`
 shows the manifest first. Do not copy files across by hand before or after it.
 
-**Every later delivery goes through `update_report.py --deliver`**, for a
-change asked for after the run's one delivery. It re-renders
+**Every later delivery goes through `update_report.py --deliver`.** It re-renders
 what changed, steps the version up (v0.1 to v0.2) when the current name is
-already in the destination, and packages beside the earlier delivery, which
-is never overwritten. `--deliver "<folder>"` also moves a report built into
+already in the destination, and packages the new version; the earlier one is
+never overwritten, it moves into the new package as above. `--deliver "<folder>"` also moves a report built into
 the session outputs folder to a project folder the user connects afterwards.
 
-**The questions come before the delivery** (`run-order.md`, section 7): what
-was built, as links in the workspace, the finish list the pipeline printed
+**The questions come after the delivery** (`run-order.md`, sections 7 and 8): the
+delivered files, the finish list the pipeline printed
 (blocking entries first), then one `AskUserQuestion` of at most four questions
 for the blocking gaps a person can answer on the spot, each with a "leave it
-for the reviewer" option. The answers go in one `update_report.py` call
-without `--deliver`, then `package.py` delivers once. **The delivery
-message** gives the links in the folder it was delivered to; if that is the
+for the reviewer" option. The answers go in one `update_report.py ... --deliver
+--fill-in` call, which updates the version just delivered, or makes the next one when
+somebody changed or opened that file meanwhile. If the files went to the
 session outputs folder, say so in the first sentence.
 
 **The issues list** (`_pipeline/ISSUES-LIST.md`) is first-class. Its top block,
@@ -210,7 +236,7 @@ template. `--allow-placeholders` exists for tests, not for deliveries.
 
 **Handing Steps 8 and 9 to a worker:** paste `reference/worker-brief.md`, then
 name this file, the paths, and "stop before Step 10". Delivery (Step 10) is
-never delegated: it is the one write to the project folder, the main thread
+never delegated: it writes to the project folder, the main thread
 runs it, and if a delivery already exists there `package.py` suffixes the new
 files rather than replacing anything. Anything a worker thinks should be
 removed comes back under Files to remove and waits for the end of the run.

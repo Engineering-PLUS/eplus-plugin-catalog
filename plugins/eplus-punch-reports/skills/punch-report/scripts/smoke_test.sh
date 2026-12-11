@@ -52,7 +52,7 @@ for s in consolidate.py normalize_photos.py extract_sheet_clips.py \
          build_master.py review_sheet.py verify_report.py read_comments.py \
          package.py fix_bookmark_ids.py render_preview.py \
          import_reviewed_docx.py fetch_photos.py adapt_mcp_pull.py \
-         extract_pdf_photos.py export_pdf.py run_record.py staple_pdf.py \
+         extract_pdf_photos.py export_pdf.py run_record.py staple_pdf.py heic_to_jpg.py \
          locate_inputs.py prefill_config.py finish_list.py update_report.py          task_report_filter.py; do
     if [ ! -f "$s" ]; then bad "$s is missing"; continue; fi
     out=$("$PY" "$s" --help 2>&1)
@@ -502,7 +502,7 @@ fi
 # record only; a draft with gaps renders red [MISSING: ...] markers, verifies,
 # and finish_list.py names one update_report.py command per gap; update_report.py
 # then edits surgically, re-renders, and delivers the next version beside the last.
-"$PY" - <<'PYCHECK' 2>&1 && ok "locate_inputs.py: project folder by hint or the only one, next version from the folder, none means outputs" \
+"$PY" - <<'PYCHECK' 2>&1 && ok "locate_inputs.py: project folder by hint or the only one, the reports already there, none means outputs" \
     || bad "locate_inputs.py behavioural check failed"
 import json, os, subprocess, sys, tempfile
 d = tempfile.mkdtemp(); mnt = os.path.join(d, "mnt")
@@ -514,7 +514,7 @@ open(os.path.join(mnt, "CTX2_v2", "CTX2-Punch-Report-DRAFT-v0.3.docx"), "wb").wr
 run = lambda *a: subprocess.run([sys.executable, "locate_inputs.py", *a, "--mnt", mnt, "--json"], capture_output=True, text=True)
 r = run("ctx2"); assert r.returncode == 0, r.stdout + r.stderr
 j = json.loads(r.stdout)
-assert j["project_folder"].endswith("CTX2_v2") and j["next_version"] == "0.4", j
+assert j["project_folder"].endswith("CTX2_v2") and j["reports"] == {"CTX2-Punch-Report": "0.3"}, j
 assert j["inputs"][j["project_folder"]]["pulls"] and j["inputs"][j["project_folder"]]["task_reports"], j
 assert set(os.path.basename(c) for c in j["connected"]) == {"CTX2_v2", "Other Job"}, j["connected"]
 r = run(); j = json.loads(r.stdout)
@@ -524,7 +524,7 @@ j = json.loads(run().stdout)
 assert j["project_folder"].endswith("CTX2_v2"), j                                  # the only one connected
 os.rename(os.path.join(mnt, "CTX2_v2"), os.path.join(mnt, ".gone"))
 j = json.loads(run("ctx2").stdout)
-assert j["project_folder"] is None and j["next_version"] == "0.1", j               # nothing connected
+assert j["project_folder"] is None and j["reports"] == {}, j               # nothing connected
 PYCHECK
 
 # Needs the plugin checkout (the template beside scripts/), like the stamper check;
@@ -560,21 +560,21 @@ py = lambda *a: subprocess.run([sys.executable, *a], cwd=pipe, env=env, capture_
 r = py("scripts/run_record.py")
 assert r.returncode == 0, r.stdout + r.stderr
 assert "<PlanGrid project name" not in open(os.path.join(pipe, "ISSUES-LIST.md"), encoding="utf-8").read().splitlines()[0]
-r = py("scripts/prefill_config.py", "--project-name", "CTX2", "--version", "v0.1")   # "v0.1" as locate_inputs prints it
+r = py("scripts/prefill_config.py", "--project-name", "CTX2", "--version", "v0.1")   # "v0.1" and "0.1" both mean 0.1
 assert r.returncode == 0, r.stdout + r.stderr
 cfg = json.load(open(os.path.join(pipe, "build", "report.config.json"), encoding="utf-8"))
 src = cfg["fact_sources"]
-assert cfg["output_filename"] == "CTX2-Punch-Report-DRAFT-v0.1.docx" and cfg["issuance_date"] == "TBD", cfg
+assert cfg["output_filename"] == "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx" and cfg["issuance_date"] == "TBD", cfg
 assert cfg["inspector"] == "Leo Manning" and "confirm" in src["inspector"], src          # a guess, flagged
 assert cfg["client_display_name"] == "" and src["client_display_name"] == "missing", src  # never invented
-assert cfg["inspection_date"] == ["2026-08-27", "2026-08-28"] and cfg["deleted_pins"] == "drop", cfg
+assert cfg["inspection_date"] == "2026-08-27" and cfg["deleted_pins"] == "drop", cfg
 r = subprocess.run([bash, "scripts/run_pipeline.sh"], cwd=pipe, env=dict(env, RENDER_ONLY="1"), capture_output=True, text=True)
 assert r.returncode == 0, r.stdout[-2500:] + r.stderr[-1500:]
 assert "all checks passed" in r.stdout and "To finish this report" in r.stdout, r.stdout[-2000:]
-cz = zipfile.ZipFile(io.BytesIO(open(os.path.join(pipe, "build", "CTX2-Punch-Report-DRAFT-v0.1-Cover.docx"), "rb").read()))  # never hold the file: Windows will not replace an open file
+cz = zipfile.ZipFile(io.BytesIO(open(os.path.join(pipe, "build", "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1-Cover.docx"), "rb").read()))  # never hold the file: Windows will not replace an open file
 ct = " ".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", cz.read("word/document.xml").decode("utf-8")))
 for needle in ("[MISSING: client name]", "[MISSING: site address]", "[MISSING: EP project number]",
-               "[MISSING: building or area]", "TBD", "Leo Manning", "08/27/2026 &amp; 08/28/2026"):
+               "[MISSING: building or area]", "TBD", "Leo Manning", "08/27/2026"):
     assert needle in ct, (needle, ct)
 assert "&lt;" not in ct, "template hint text on the cover"
 fin = json.load(open(os.path.join(pipe, "build", "finish.json"), encoding="utf-8"))
@@ -596,7 +596,7 @@ r = py("scripts/update_report.py", "--set", "client_display_name=ServerFarm CTX2
        "--set", "inspector=Leo Manning", "--set", "issuance_date=09/30/2026", "--mnt-glob", os.path.join(d, "*"))
 assert r.returncode == 0, r.stdout + r.stderr
 assert "render only" in open(os.path.join(pipe, "build", "update_render.log"), encoding="utf-8").read()
-cz = zipfile.ZipFile(io.BytesIO(open(os.path.join(pipe, "build", "CTX2-Punch-Report-DRAFT-v0.1-Cover.docx"), "rb").read()))  # never hold the file: Windows will not replace an open file
+cz = zipfile.ZipFile(io.BytesIO(open(os.path.join(pipe, "build", "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1-Cover.docx"), "rb").read()))  # never hold the file: Windows will not replace an open file
 ct = " ".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", cz.read("word/document.xml").decode("utf-8")))
 assert "[MISSING" not in ct and "27625" in ct and "ServerFarm CTX2" in ct and "09/30/2026" in ct, ct
 cfg = json.load(open(os.path.join(pipe, "build", "report.config.json"), encoding="utf-8"))
@@ -612,6 +612,8 @@ assert r.returncode != 0 and "deleted_pins=keep" in r.stdout + r.stderr, r.stdou
 r = py("scripts/update_report.py", "--deleted-pins", "keep", "--item", "2", "--title", "Unlabeled Pin",
        "--description", "Pin note reads only Up — nothing further recorded.", "--photo-mode", "none")
 assert r.returncode == 0, r.stdout + r.stderr
+cfg = json.load(open(os.path.join(pipe, "build", "report.config.json"), encoding="utf-8"))      # its day comes in with it
+assert cfg["inspection_date"] == ["2026-08-27", "2026-08-28"] and cfg["output_filename"] == "CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.1.docx", cfg
 # a batch file keyed by "item" instead of "number" is accepted
 json.dump([{"item": 1, "title": "Open Junction Box – Level 1"}], open(os.path.join(pipe, "build", "_scratch", "edits.json"), "w"))
 r = py("scripts/update_report.py", "--edits", "build/_scratch/edits.json")
@@ -638,7 +640,7 @@ for rel, marker in (("_pipeline/PROCESS-LOG.md", "<What was included, what was e
     open(p, "w", encoding="utf-8").write(s.replace(marker, "Written for the test."))
 r = py("scripts/update_report.py", "--deliver", "Proj", "--mnt-glob", os.path.join(d, "*"))
 assert r.returncode == 0, r.stdout + r.stderr
-assert os.path.isfile(os.path.join(mnt, "Proj", "CTX2-Punch-Report-DRAFT-v0.1.docx")), os.listdir(os.path.join(mnt, "Proj"))
+assert os.path.isfile(os.path.join(mnt, "Proj", "CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.1.docx")), os.listdir(os.path.join(mnt, "Proj"))
 assert json.load(open(os.path.join(pipe, "build", "report.config.json"), encoding="utf-8"))["delivery_folder"] == "Proj"
 fin = json.load(open(os.path.join(pipe, "build", "finish.json"), encoding="utf-8"))
 assert "Delivery" not in {e["what"] for e in fin["blocking"]}, fin["blocking"]
@@ -649,11 +651,11 @@ got = sorted(os.listdir(os.path.join(mnt, "Proj")))
 # the folder holds the current version only, three files: the report, its cover, the package.
 # v0.1's body and cover are inside the v0.2 package under previous-versions/, v0.1's package is
 # replaced (never packed inside), and the review sheet and client profile travel in the package
-assert got == ["CTX2-Punch-Report-DRAFT-v0.2-Cover.docx", "CTX2-Punch-Report-DRAFT-v0.2.docx",
-               "CTX2-Punch-Report-DRAFT-v0.2.zip"], got
-inner = set(zipfile.ZipFile(os.path.join(mnt, "Proj", "CTX2-Punch-Report-DRAFT-v0.2.zip")).namelist())
-assert {"previous-versions/CTX2-Punch-Report-DRAFT-v0.1.docx", "previous-versions/SUPERSEDED.txt",
-        "previous-versions/CTX2-Punch-Report-DRAFT-v0.1-Cover.docx", "client-profile.json"} <= inner, inner
+assert got == ["CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.2-Cover.docx", "CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.2.docx",
+               "CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.2.zip"], got
+inner = set(zipfile.ZipFile(os.path.join(mnt, "Proj", "CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.2.zip")).namelist())
+assert {"previous-versions/CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.1.docx", "previous-versions/SUPERSEDED.txt",
+        "previous-versions/CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.1-Cover.docx", "client-profile.json"} <= inner, inner
 assert any(n.startswith("_pipeline/build/") and n.endswith("-Review.xlsx") for n in inner), inner
 assert not any(n.startswith("_pipeline/covers/") for n in inner), "the blank coversheets were packaged"
 # the next report reads the client profile from the package
@@ -665,10 +667,10 @@ rp = subprocess.run([sys.executable, os.path.join(pipe, "scripts", "prefill_conf
                     capture_output=True, text=True)
 assert rp.returncode == 0 and "Leo Manning   (profile)" in rp.stdout and "CTX2   (plangrid project name)" in rp.stdout, rp.stdout + rp.stderr
 assert not any(n.endswith(".zip") for n in inner), "an earlier package was packed inside the new one"
-assert "CTX2-Punch-Report-DRAFT-v0.1.zip" in zipfile.ZipFile(os.path.join(mnt, "Proj", "CTX2-Punch-Report-DRAFT-v0.2.zip")).read(
+assert "CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.1.zip" in zipfile.ZipFile(os.path.join(mnt, "Proj", "CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.2.zip")).read(
     "previous-versions/SUPERSEDED.txt").decode()
-assert "moved       : CTX2-Punch-Report-DRAFT-v0.1.docx" in r.stdout, r.stdout
-assert "version CTX2-Punch-Report-DRAFT-v0.1.docx -> CTX2-Punch-Report-DRAFT-v0.2.docx" in r.stdout, r.stdout
+assert "moved       : CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.1.docx" in r.stdout, r.stdout
+assert "version CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.1.docx -> CTX2-Punch-Report-2026-08-27-to-2026-08-28-DRAFT-v0.2.docx" in r.stdout, r.stdout
 # an unconnected folder is refused with the list of what is connected, never a picker
 r = py("scripts/update_report.py", "--deliver", "Nowhere", "--no-render", "--mnt-glob", os.path.join(d, "*"))
 assert r.returncode != 0 and "not connected" in r.stdout + r.stderr and "Proj" in r.stdout + r.stderr, r.stdout + r.stderr
@@ -845,7 +847,7 @@ rc, out = run(f"{base}/tasks.json#{hashlib.sha256(tasks).hexdigest()}", f"{base}
 assert rc == 0 and "1 tasks, 1 photos (1 with download_url)" in out and "1 sheets, 1 titled" in out and out.count("sha ok") == 2, out
 assert open(os.path.join(dest, "tasks.json"), "rb").read() == tasks
 rc, out = run(f"{base}/tasks.json#" + "0" * 64)
-assert rc != 0 and "SHA256 MISMATCH" in out and not os.path.exists(os.path.join(dest, "tasks.json")), out
+assert rc != 0 and "SHA256 MISMATCH" in out and open(os.path.join(dest, "tasks.json"), "rb").read() == tasks, out   # the earlier good file stays
 rc, out = run(f"{base}/photos.json")
 assert rc != 0 and "HTTP 404" in out and "expired" in out, out
 assert "Permission denied" not in out, out

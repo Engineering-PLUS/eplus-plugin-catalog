@@ -33,9 +33,12 @@ THE THREE TRAPS, and how this version handles them:
    with no repeated heading. Detected and handled by falling back to the next
    page.
 
-4. Duplicate clips. Two pins must never share a clip. It happened once: two
-   items carried byte-identical clips and one was therefore showing the wrong
-   drawing. Every emitted clip is sha1-hashed and a collision exits non-zero.
+4. Duplicate clips. Two pins must never be given the same clip box. It happened
+   once: two items carried byte-identical clips and one was therefore showing the
+   wrong drawing. Every emitted clip is sha1-hashed; two pins cut from the same box
+   get no clip and the script exits non-zero. Two identical clips cut from two
+   different boxes, each under its own heading, are two pins dropped on one spot:
+   both are kept, and reported.
 
 5. Adjacent pins. The MCP task rows carry no pin coordinates, but PlanGrid
    centres every clip on its pin, so two clips that look the same are two pins
@@ -48,6 +51,13 @@ THE THREE TRAPS, and how this version handles them:
    pins were flagged as a possible duplicate photo and the reviewer had to
    disprove it).
 
+6. More than one Task Report. An export covers its own window, so a multi-visit
+   report gets its clips from two or three PDFs, one run each. An item this PDF
+   does not mention keeps the clip an earlier run cut (listed as
+   "kept_from_earlier", because that PDF may have been the wrong one); an item
+   it does mention gets this PDF's clip or none, and a clip file no longer in
+   use is deleted.
+
 Usage:
     bash scripts/install_deps.sh
     python3 extract_sheet_clips.py "<Task Report>.pdf" build/sheet_clips_jpg \
@@ -59,6 +69,7 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 
 try:
     import pymupdf
@@ -220,7 +231,14 @@ def main():
     doc = pymupdf.open(args.pdf)
     try:
         items = json.load(open(args.items_from, encoding="utf-8"))
-        targets = [i["number"] for i in items]
+        counts = Counter(i["number"] for i in items)
+        # an export lists live tasks: one heading for a number that a deleted task also has is the live one's
+        live = Counter(i["number"] for i in items if not i.get("deleted_in_plangrid"))
+        targets = list(counts)
+        earlier = {}
+        if os.path.isfile(args.dims_out):
+            with open(args.dims_out, encoding="utf-8") as fh:
+                earlier = json.load(fh)
 
         start = first_content_page(doc)
         print(f"pages={doc.page_count}  content starts at page {start + 1} (auto-detected)")
@@ -243,16 +261,22 @@ def main():
             return None, None
 
         os.makedirs(args.out_dir, exist_ok=True)
-        dims, fallback, missing, collisions = {}, [], [], []
-        seen_hashes = {}  # sha1 of clip bytes -> first pin that produced it
-        duplicates = []
+        dims, fallback, missing, collisions, kept = {}, [], [], [], []
+        seen_hashes = {}  # sha1 of clip bytes -> (first pin that produced it, its page and box)
+        duplicates, same_spot = [], []
 
         for n in targets:
             idxs = by_num.get(n)
+            shared = (live[n] or counts[n]) > 1
             if not idxs:
-                missing.append(n)
+                name = f"item_{n}.jpg"
+                if not shared and name in earlier and os.path.isfile(os.path.join(args.out_dir, name)):
+                    dims[name] = earlier[name]
+                    kept.append(n)
+                else:
+                    missing.append(n)
                 continue
-            if len(idxs) > 1:
+            if len(idxs) > 1 or shared:
                 # two PlanGrid tasks share this number: never guess which
                 # drawing is whose. The item has NO clip, so it goes through
                 # the same path as a missing clip (listed, checked by hand)
@@ -297,15 +321,27 @@ def main():
             # emitted clip and flag collisions loudly.
             with open(out_path, "rb") as fh:
                 h = hashlib.sha1(fh.read()).hexdigest()
+            where = (page.number, tuple(round(v, 1) for v in box))
             if h in seen_hashes:
-                duplicates.append((seen_hashes[h], n))
+                first, first_where = seen_hashes[h]
+                (duplicates if where == first_where else same_spot).append((first, n))
             else:
-                seen_hashes[h] = n
+                seen_hashes[h] = (n, where)
             dims[name] = [pix.width, pix.height]
             if used_fb:
                 fallback.append(n)
     finally:
         doc.close()
+
+    # One box claimed by two pins: no telling whose it is, so neither shows it.
+    for n in sorted({n for pair in duplicates for n in pair}):
+        dims.pop(f"item_{n}.jpg", None)
+        missing.append(n)
+    # gen_report.js draws any item_<N>.jpg it finds, so a clip with no entry in the
+    # dims file (an earlier run's, for a pin that has none now) must not stay behind.
+    for n in targets:
+        if f"item_{n}.jpg" not in dims and os.path.isfile(os.path.join(args.out_dir, f"item_{n}.jpg")):
+            os.remove(os.path.join(args.out_dir, f"item_{n}.jpg"))
 
     unresolved_candidates = (
         sorted({c["num"] for c in all_candidates})
@@ -340,7 +376,13 @@ def main():
     except ImportError:
         print("  (Pillow missing; clip similarity not computed)")
     sim_path = os.path.join(os.path.dirname(os.path.abspath(args.dims_out)), "sheet_clip_similarity.json")
-    json.dump({"near_identical": near, "byte_identical": duplicates,
+    json.dump({"near_identical": near, "byte_identical": duplicates, "same_spot": same_spot,
+               # item numbers whose drawing is not from task_report but from one read before it
+               # (finish_list.py names them; run_record.py copies this file into run.json)
+               "kept_from_earlier": sorted(kept), "task_report": os.path.basename(args.pdf),
+               # every item number the PDF has a page for, with a drawing or without one: finish_list.py
+               # tells a Task Report of other pins from one whose tasks are not placed on a sheet
+               "headings": sorted(set(by_num) | set(unresolved_candidates)),
                "collisions": collisions, "unresolved_headings": unresolved_candidates,
                "threshold": args.near_threshold,
                "meaning": "near_identical pairs are pins at nearly the same spot on the same sheet; "
@@ -352,6 +394,10 @@ def main():
     print(f"  missing                : {missing or 'none'}")
     print(f"  duplicate headings     : {collisions or 'none'}")
     print(f"  duplicate clips        : {duplicates or 'none'}")
+    if kept:
+        print(f"  kept, earlier report   : {kept}  (not in this PDF; clips cut from an earlier Task Report)")
+    if same_spot:
+        print(f"  pins on the same spot  : {same_spot}  (identical clips, each from its own page box; both kept)")
     print(f"  near-identical clips   : {[(a, b) for a, b, _ in near] or 'none'}  (adjacent pins; see {os.path.basename(sim_path)})")
     print(f"  wrote {args.dims_out}")
     if unresolved_candidates:
@@ -367,9 +413,9 @@ def main():
     if duplicates:
         pairs = ", ".join(f"pins {a} and {b}" for a, b in duplicates)
         sys.exit(f"ERROR: byte-identical clips for {pairs}. One of each pair is "
-                 f"showing the wrong drawing. A wrong drawing has shipped this "
-                 f"way before; fix the Task Report or the heading match before "
-                 f"rendering.")
+                 f"showing the wrong drawing, so neither has a clip now. A wrong "
+                 f"drawing has shipped this way before; fix the Task Report or the "
+                 f"heading match to get their clips.")
 
 
 if __name__ == "__main__":

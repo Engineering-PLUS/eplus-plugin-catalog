@@ -44,6 +44,8 @@ import re
 import shutil
 import sys
 
+from fetch_photos import lacks_photos, photo_name
+
 BOOL_FIELDS = ("deleted", "archived", "pin_deleted", "published")
 INT_FIELDS = ("number", "photos_count", "comments_count")
 
@@ -66,6 +68,14 @@ def load(path, default):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
     return default
+
+
+def by_uid(folder):
+    """uid -> file, for the <uid>__<title>.jpg photos in a folder."""
+    if not os.path.isdir(folder):
+        return {}
+    return {n.split("__")[0]: os.path.join(folder, n) for n in sorted(os.listdir(folder))
+            if "__" in n and n.endswith(".jpg")}
 
 
 def normalize(sheet):
@@ -99,8 +109,9 @@ def main():
     # never cross-contaminate each other's photo lists.
     photo_meta_by_uid = {}
     for t in tasks:
-        if isinstance(t.get("photos"), list) and t.get("uid"):
+        if not lacks_photos(t) and t.get("uid"):
             photo_meta_by_uid[t["uid"]] = [p for p in t["photos"] if isinstance(p, dict) and p.get("uid")]
+    inline_uids = {p["uid"] for photos in photo_meta_by_uid.values() for p in photos}
     if not photo_meta:
         # Legacy fallback map keyed by number (merges without overwriting duplicates)
         for t in tasks:
@@ -137,6 +148,7 @@ def main():
         name = by_item.get(str(as_int(t.get("number"))))
         if name and t.get("sheet_uid"):
             sheet_uid_to_name.setdefault(t["sheet_uid"], name)
+    live_files, pdf_files = by_uid(os.path.join(pull, "photos")), by_uid(os.path.join(pull, "pdf_photos"))
 
     # Sheet TITLES ("TECHNOLOGY SITE PLAN") come from the MCP task rows /
     # list_sheets packet (since MCP 0.7). When PlanGrid itself has no title on a
@@ -161,7 +173,7 @@ def main():
     # --- tasks and photos ---------------------------------------------------
     nested = []
     from_live = from_pdf = 0
-    missing = []
+    missing, unlisted = [], []
     for t in tasks:
         nt = dict(t)
         for k in INT_FIELDS:
@@ -179,7 +191,7 @@ def main():
         nt["archived"] = pin_deleted
         nt["current_annotation"] = {
             "stamp": t.get("stamp"),
-            "sheet": {"uid": t.get("sheet_uid")},
+            "sheet": {"uid": t.get("sheet_uid") or (t.get("sheet") or {}).get("uid")},
             "deleted": pin_deleted,
         }
         nt["photos"] = {"total_count": nt.get("photos_count", 0)}
@@ -189,23 +201,24 @@ def main():
         nested.append(nt)
 
         photos = (photo_meta_by_uid[t["uid"]] if t.get("uid") in photo_meta_by_uid
-                  else photo_meta.get(str(num), []))
+                  else [p for p in photo_meta.get(str(num), []) if p["uid"] not in inline_uids])
+        if not photos and isinstance(t.get("photos"), list) and lacks_photos(t):
+            unlisted.append(num)
         detail = {"task_uid": t["uid"], "photos": [
             {"uid": p["uid"], "title": p.get("title"),
-             "created_by": {"email": email if isinstance(email, str) else None}}
+             # who took the photo, when the row says; else the pin's author
+             "created_by": {"email": next((e for e in (p.get("created_by"), email) if isinstance(e, str) and e), None)}}
             for p in photos]}
         with open(os.path.join(dest, "task_details", f"{t['uid']}.json"), "w", encoding="utf-8") as f:
             json.dump(detail, f, indent=1)
 
         for p in photos:
-            fname = f"{p['uid']}__{p.get('title') or p['uid']}.jpg"
-            live = os.path.join(pull, "photos", fname)
-            pdf = os.path.join(pull, "pdf_photos", fname)
-            out = os.path.join(dest, "photos", fname)
-            if os.path.isfile(live) and os.path.getsize(live) > 0:
+            live, pdf = live_files.get(p["uid"]), pdf_files.get(p["uid"])
+            out = os.path.join(dest, "photos", photo_name(p["uid"], p.get("title")))
+            if live and os.path.getsize(live) > 0:
                 shutil.copyfile(live, out)
                 from_live += 1
-            elif os.path.isfile(pdf):
+            elif pdf:
                 shutil.copyfile(pdf, out)
                 from_pdf += 1
             else:
@@ -233,6 +246,9 @@ def main():
     print(f"photos       : {from_live} live originals, {from_pdf} from the Task Report PDF")
     if missing:
         print(f"MISSING      : {missing}  (neither photos/ nor pdf_photos/ has them)")
+    if unlisted:
+        print(f"PHOTOS UNKNOWN: {unlisted} have photos in PlanGrid (photos_count) but the pull lists none. Call get_task "
+              "for each, save them in mcp_photo_urls.json, then run fetch_photos.py and this script again")
     route = "live" if from_live and not from_pdf else ("pdf" if from_pdf and not from_live else "mixed")
     if not from_live and not from_pdf:
         route = "none"
