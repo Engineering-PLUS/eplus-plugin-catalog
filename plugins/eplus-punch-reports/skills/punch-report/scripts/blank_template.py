@@ -14,7 +14,7 @@ Writes data/items.json and data/drafted_items.json. The rest is the normal
 render path, from _pipeline/:
 
     python3 scripts/blank_template.py [--pages 3]
-    python3 scripts/prefill_config.py --project-name "<what the user typed>" --version <next>
+    python3 scripts/prefill_config.py --project-name "<what the user typed>" [--project-folder <dir>]
     RENDER_ONLY=1 bash scripts/run_pipeline.sh
     python3 scripts/package.py <workspace> "<deliver to>" --template-only
 

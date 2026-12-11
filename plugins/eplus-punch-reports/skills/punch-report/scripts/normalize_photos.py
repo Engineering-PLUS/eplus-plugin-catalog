@@ -20,8 +20,8 @@ canvas is always 700 x 933: gen_report.js draws every photo at that 3:4 shape, s
 a landscape canvas (used until 0.9.18 when most photos were landscape) came out
 squeezed to about half its width.
 
-A photo that cannot be opened (a damaged file, an iPhone .heic) never stops the
-run: it is taken off its item, listed in the item's "photos_unreadable" in
+An iPhone .heic is opened through pillow-heif (heic_to_jpg.py).
+A photo that cannot be opened (a damaged file) never stops the run: it is taken off its item, listed in the item's "photos_unreadable" in
 items.json, and named in the output.
 
 Usage:
@@ -32,6 +32,8 @@ import json
 import os
 
 from PIL import Image, ImageOps
+
+from heic_to_jpg import enable, srgb, whole
 
 CANVAS_W, CANVAS_H = 700, 933   # matches PHOTO_H_DXA in gen_report.js
 
@@ -44,6 +46,7 @@ def main():
     ap.add_argument("--quality", type=int, default=72)
     args = ap.parse_args()
 
+    enable()
     items = json.load(open(args.items, encoding="utf-8"))
     os.makedirs(args.dest, exist_ok=True)
 
@@ -51,15 +54,16 @@ def main():
     for item in items:
         for p in list(item["photos"]):
             try:
+                whole(p["path"])
                 with Image.open(p["path"]) as raw:
                     before = raw.size
                     im = ImageOps.exif_transpose(raw)   # MUST precede resize
                     if im.size != before:
                         rotated += 1
-                    im = im.convert("RGB")
+                    im = srgb(im)
             except FileNotFoundError:
                 raise   # items.json is from another session: re-run consolidate.py, drop nothing
-            except (OSError, SyntaxError, ValueError) as e:   # what PIL raises on a damaged or unknown file
+            except Exception as e:   # damaged or unknown: PIL and its decoders raise OSError, EOFError, SyntaxError, ...
                 item["photos"].remove(p)
                 item.setdefault("photos_unreadable", []).append(os.path.basename(p["path"]))
                 unreadable.append(f"#{item['number']} {os.path.basename(p['path'])}: {str(e)[:80]}")

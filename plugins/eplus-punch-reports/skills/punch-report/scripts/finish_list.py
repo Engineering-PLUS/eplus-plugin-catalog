@@ -13,7 +13,7 @@ data/items.json, data/triage.json) and writes:
   stdout              the same list as markdown, for the final message
 
 Why it exists (0.9.0): the report is built first with every decision at its
-house default, and the questions come after. Users fire and forget; a run that
+house default and delivered, and the questions come after. Users fire and forget; a run that
 asked before building sat waiting for an answer and never produced a draft
 (field result 2026-09-09: 47 minutes of waiting across three question rounds).
 Now the draft always exists, and this list is the whole of what is left, split
@@ -25,6 +25,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 
 START, END = "<!-- finish-list:start -->", "<!-- finish-list:end -->"
@@ -203,8 +204,16 @@ def main():
     undated = [refnum(m) for m in master if not m.get("date_recorded") and not m.get("blank")]
     if undated:
         add(review, "Items nobody dated", f"{refs(undated)} show the date of their photos or the walk, or N/A when there is "
-            "neither; give the walk date and it goes into the notes or the sheet")
-    pin_dates = counts.get("pin_dates") or []
+            "neither" + ("" if isinstance(cfg.get("inspection_date"), str) and cfg["inspection_date"][:1].isdigit()
+                         else "; give the walk date (one date for all: --set inspection_date; several: in the notes or the sheet)"))
+    # the days of the items in the report; run.json counts every pin of the pull, the deleted ones too
+    shown = {re.sub(r"^(\d\d)/(\d\d)/(\d{4})$", r"\3-\1-\2", str(m.get("date_recorded") or "").strip()) for m in master}
+    pin_dates = sorted(d for d in shown if re.fullmatch(r"\d{4}-\d\d-\d\d", d))
+    walks = cfg.get("inspection_date") if isinstance(cfg.get("inspection_date"), list) else []
+    empty = [d for d in walks if d not in shown]
+    if empty and len(empty) < len(walks) and not undated and sources.get("inspection_date") == "plangrid":
+        add(review, "A walk date without items", f"{', '.join(empty)} is on the cover and in the file name, and no item in the "
+            "report is from that day", "--set inspection_date=" + ",".join(d for d in walks if d in shown))
     if len(pin_dates) > 1 and not (cfg.get("visit_sections") or cfg.get("visit_breaks")):
         add(review, "Two or more walk dates", f"{', '.join(pin_dates)}: one flat list, "
             + ("each item dated; " if not undated else "the items that have a date show it; ") +
@@ -257,10 +266,15 @@ def main():
             "get the photo back (the data pass fetches and sizes it) or paste it in Word")
     # found by the data pass, and until 0.9.19 only printed there
     unread = [(i["number"], p) for i in items for p in i.get("photos_unreadable") or [] if i["number"] in in_report]
-    if unread:
-        add(blocking, "Photos that could not be read", "; ".join(f"#{n} {p}" for n, p in unread)
-            + ": left out of the report (an iPhone .heic, or a damaged file). Save them as JPG and paste them in Word, "
-            "or upload the JPGs")
+    phone = [(n, p) for n, p in unread if p.lower().endswith((".heic", ".heif"))]
+    if phone:
+        add(blocking, "iPhone photos that could not be read", "; ".join(f"#{n} {p}" for n, p in phone)
+            + ": left out of the report, they could not be opened here. Save them as JPG and upload those, or paste them in "
+            "Word; get a photo again if it does not open on your side either")
+    if len(unread) > len(phone):
+        add(blocking, "Photos that could not be read", "; ".join(f"#{n} {p}" for n, p in unread if (n, p) not in phone)
+            + ": left out of the report, the file cannot be opened (damaged, or only partly copied). Get the photo again, "
+            "or paste it in Word")
     lost = sorted({n for n, _ in triage.get("missing_photos") or [] if n in in_report})
     if lost:
         add(blocking, "Photos missing from the pull", f"{refs(lost)} list photos whose files never arrived; "
@@ -324,7 +338,8 @@ def main():
     if not blocking and not review:
         lines += ["Nothing outstanding: every cover fact is supplied, clips are in, and the draft verified.", ""]
     lines.append("Each command re-renders only what changed, verifies, and (with `--deliver`) delivers "
-                 "the next version; the earlier one moves into the new package.")
+                 "the next version; the earlier one moves into the new package. Only the answers to the questions asked "
+                 "right after the delivery, in the same run, go into that version (`--deliver --fill-in`).")
     block = "\n".join(lines)
 
     os.makedirs(build, exist_ok=True)
@@ -341,8 +356,8 @@ def main():
     print(block)
     if paperwork:
         # Field results 2026-10-06: two runs reached package.py with template text left
-        # and were refused; listing it after every render gets it written before the questions.
-        print("\nPAPERWORK TO WRITE before the questions (package.py refuses to deliver until it is done):")
+        # and were refused; listing it after every render gets it written in time.
+        print("\nPAPERWORK TO WRITE before the delivery (package.py refuses to deliver until it is done):")
         for p in paperwork:
             print(f"  - {p}")
     return 0

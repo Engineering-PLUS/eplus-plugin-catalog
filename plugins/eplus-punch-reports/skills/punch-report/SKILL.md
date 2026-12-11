@@ -1,7 +1,7 @@
 ---
 name: punch-report
 description: Build a draft punch report from a PlanGrid project, a PlanGrid Task Report PDF, or plain site photos and notes. Writes each item in field-report voice and delivers a branded Word report and its EPLUS cover, with a list of what's still missing.
-when_to_use: Trigger when asked to draft or write up a punch report, field progress report, or site inspection report from raw field material — a PlanGrid project pull, a PlanGrid Task Report export, a folder of site photos, an engineer's walk notes, or any combination — to turn photos and notes into a report, produce a draft punch list document, make a blank punch report to fill in, or generate a deliverable from a site visit; also to change or re-issue a draft it built (a cover fact, a reworded item, a late Task Report PDF, the reviewer's comments or review sheet). Builds the whole draft without stopping to ask, then lists what is missing and applies each answer as a surgical edit. Covers consolidating messy source data, drafting descriptions in field-report voice, checking wording against EPLUS precedent, and rendering a branded one-page-per-item Word document with a live table of contents. Distinct from the `punch-history` skill, which QUERIES the historical corpus; this one PRODUCES a new report.
+when_to_use: Trigger when asked to draft or write up a punch report, field progress report, or site inspection report from raw field material — a PlanGrid project pull, a PlanGrid Task Report export, a folder of site photos, an engineer's walk notes, or any combination — to turn photos and notes into a report, produce a draft punch list document, make a blank punch report to fill in, or generate a deliverable from a site visit; also to change or re-issue a draft it built (a cover fact, a reworded item, a late Task Report PDF, the reviewer's comments or review sheet). Builds and delivers the whole draft without stopping to ask, then lists what is missing and applies each answer as a surgical edit. Covers consolidating messy source data, drafting descriptions in field-report voice, checking wording against EPLUS precedent, and rendering a branded one-page-per-item Word document with a live table of contents. Distinct from the `punch-history` skill, which QUERIES the historical corpus; this one PRODUCES a new report.
 argument-hint: "[project folder or PlanGrid project name, or leave blank]"
 ---
 
@@ -80,7 +80,7 @@ renderer bakes in, so a run that skips it re-derives them the hard way. A copy
 restored from a package was written by an earlier run: take the scope decision
 and the project facts from it, and the commands and rules from this skill.
 
-## Step 0 — Build first, ask last
+## Step 0 — Build, deliver, then ask
 
 **`reference/run-order.md` carries the run order: read it first on every
 fresh run and follow it.** The shape is
@@ -93,11 +93,11 @@ Users start a report and walk away; field results 2026-09-09 to 2026-09-14 lost
 folder picker opened with no explanation and was cancelled. So every decision
 the old intake asked about has a default (the table in
 `reference/run-order.md`, section 4), anything unknown shows on the draft as `[MISSING: ...]` or in the finish
-list, and the questions come once, at the end, with the draft already
-built. The answers are applied by `update_report.py` in seconds, and then the
-report is delivered to the project folder **once** (run order, sections 7 and
-8); nothing reaches that folder before. A user who never answers still has a
-complete draft in the session's working folder.
+list, and the questions come once, at the end, **after the finished draft has
+been delivered and its files shown** (run order, sections 7 and 8). The answers
+are applied by `update_report.py --deliver --fill-in` in seconds, into the version
+just delivered, so the folder holds one version. A user who never answers has the
+report in their folder.
 
 **Every default maps to a switch that exists, and so does every change.**
 Deleted pins: dropped (default) or kept and bannered (`deleted_pins` in
@@ -109,7 +109,7 @@ pipeline did not have, and two workers hand-patched the data.
 
 | Input | Found by | If absent |
 |---|---|---|
-| Project folder | `scripts/locate_inputs.py "<what the user typed>"` (it also prints the **route**) | build and deliver into the session outputs folder; ask for the folder at the end |
+| Project folder | `scripts/locate_inputs.py "<what the user typed>"` (it also prints the **route**) | build and deliver into the session outputs folder; ask for the folder after that |
 | `client-profile.json` | the project folder, or inside the newest package there | cover facts come from the project name and the Task Report header; the rest stay `[MISSING]` |
 | PlanGrid pull | a folder with `tasks.json`, or the `plangrid` MCP (`reference/build-data.md` Step 0b) | **the Task Report PDF alone is a complete input** (Step 0a): build from it, no question, no "relaunch the app" |
 | **PlanGrid Task Report PDF** | the project folder or uploads | the source of pin clips, and of everything else when there is no connector (`scripts/task_report_to_pull.py`). With a working connector and no PDF, export it from PlanGrid in the browser while the run carries on (`reference/task-report-export.md`); if it does not arrive, build without clips; finish list |
@@ -192,7 +192,7 @@ worked in the project folder with a local scratch copy and synced back by hand;
 a `drafted_items.json` edit once lived only in the scratch copy, the report was
 rendered from it, and the project folder's copy was never updated, so the
 document and the file that generates it disagreed and a re-run would have
-silently reverted the change. One workspace, one delivery, no sync step.
+silently reverted the change. One workspace, files copied out only by the packager, no sync step.
 
 Delivery is `scripts/package.py <workspace> <project folder>` and nothing else
 (Step 10, `reference/verify-and-deliver.md`).
@@ -231,7 +231,7 @@ do not read them all.**
 | **No PlanGrid connector and nothing on disk** (no pull, no Task Report PDF, no photos or notes) | run order, section 1, **No match**: the one question, without the project options |
 | A walk with **no PlanGrid at all**: photos and notes, or the user says "from my notes" | `reference/notes-report.md` |
 | **A blank report** to fill in by hand ("an empty / blank punch report", "a template") | run order, section 1, the empty-report commands; no question |
-| **A draft exists and the user supplies a missing piece or answers the finish list** (a cover fact, an issuance date, a Task Report PDF, a folder to deliver to, a reworded item, keep or drop a pin) | **nothing: run `python3 scripts/update_report.py ...` from `_pipeline/`** (examples in `reference/run-order.md`, sections 8 and 9: before the run's one delivery without `--deliver`, after it with). No worker, no rebuild |
+| **A draft exists and the user supplies a missing piece or answers the finish list** (a cover fact, an issuance date, a Task Report PDF, a folder to deliver to, a reworded item, keep or drop a pin); for a blank report see run order, section 1 | **nothing: run `python3 scripts/update_report.py ...` from `_pipeline/`** (`reference/run-order.md`: the answers to the closing questions with `--deliver --fill-in`, section 8; any later change with `--deliver`, section 10). No worker, no rebuild |
 | No Task Report PDF attached or found by `locate_inputs.py` (main thread, right after `list_projects`) | `reference/task-report-export.md` (start it, carry on, collect it later) |
 | A fresh start with a raw PlanGrid pull; `data/items.json`, `build/thumbs_uniform/` or `build/sheet_clips_jpg/` missing | `reference/build-data.md` (Steps 1, 2, 6) |
 | `data/items.json` exists but `data/drafted_items.json` does not; the user wants items written up | `reference/drafting.md` (Steps 3, 3.5, 4, 5) |
@@ -295,7 +295,8 @@ python3 scripts/consolidate.py <pull_dir> -o data/items.json [--only 11-30] --ke
 
 # Step 1b The cover from records only: profile, PlanGrid project name, Task Report header,
 #         defaults; the rest [MISSING]. --project-name defaults to the Task Report header.
-python3 scripts/prefill_config.py --project-name "<PlanGrid project>" --version <next> [--project-folder <dir>]
+#         It also names the file (walk date, next version of that report in the folder).
+python3 scripts/prefill_config.py --project-name "<PlanGrid project>" [--project-folder <dir>]
 
 # Step 2  Normalise photos                    -> reference/build-data.md
 python3 scripts/normalize_photos.py --items data/items.json \
@@ -330,13 +331,13 @@ python3 scripts/read_comments.py <reviewed>.docx --json -o comments.json
 python3 scripts/review_sheet.py import build "<returned sheet>.xlsx"
 RENDER_ONLY=1 bash scripts/run_pipeline.sh
 
-# Step 10 The draft (links in the workspace), the finish list, one AskUserQuestion; then the
-#         answers in ONE call without --deliver, then deliver ONCE  -> reference/run-order.md 7-8
+# Step 10 Deliver, show the files and the finish list; THEN one AskUserQuestion, and the
+#         answers in ONE call, into the version just delivered  -> reference/run-order.md 7-9
 #         The folder gets three files: the report, its cover, the package (review sheet inside)
-python3 scripts/update_report.py --set issuance_date=2026-09-30 --set ep_project_no=27625
 python3 scripts/package.py <workspace> "<deliver to>"              # --replace only when the user said so
+python3 scripts/update_report.py --set issuance_date=2026-09-30 --set ep_project_no=27625 --deliver "<deliver to>" --fill-in
 
-# Step 11 A change asked for AFTER the delivery: one surgical command, seconds, no worker
+# Step 11 Any later change: one surgical command, the next version, seconds, no worker
 python3 scripts/update_report.py --task-report "<Task Report>.pdf" --deliver
 python3 scripts/update_report.py --item 12 --description "..." --deleted-pins keep --deliver
 ```
@@ -377,7 +378,9 @@ Deleting in a mounted folder needs a permission the user has to grant by hand,
 with no context for what is being removed. So: no deletes, moves, or renames in
 the workspace or the project folder while the run is in progress, by anyone.
 Scratch goes under `_pipeline/build/_scratch/` (never packaged) or `/tmp`.
-Re-deliveries get a new version name, never an overwrite. The one exception is
+Re-deliveries get a new version name, never an overwrite, except that the answers to
+the closing questions go into the version just delivered (`--fill-in`, and only while
+nobody has changed or opened it). The one removal is
 the project folder's own tidy-up at delivery: `package.py` writes the earlier
 versions' body, cover and review sheet into the new package
 (`previous-versions/`), replaces an earlier package (never packing it inside),

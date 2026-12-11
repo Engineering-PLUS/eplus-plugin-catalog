@@ -767,6 +767,14 @@ def default_out(build):
     return os.path.join(build, f"{stem}-Review.xlsx")
 
 
+def follow_name(build, was):
+    """The sheet goes by the report's name. When a walk date changed that, the sheet takes the new one:
+    under the old name nobody would look for the edits waiting in it."""
+    now = default_out(build)
+    if was != now and os.path.isfile(was) and not os.path.exists(now):
+        os.replace(was, now)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["export", "import", "apply", "keep", "aside", "rendered"])

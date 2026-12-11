@@ -307,6 +307,48 @@ r = go(B); assert "NOT KEPT" in r.stdout and "Reviewer wording." in r.stdout, r.
 r = go(note("A", "B.", date="2026-13-45")); assert r.returncode != 0 and "real date" in r.stderr, r.stdout
 PYCHECK
 
+if "$PY" -c "import pillow_heif" >/dev/null 2>&1; then
+"$PY" - <<'PYCHECK' 2>&1 && ok "iPhone photos: .heic in every orientation comes out upright, as a .jpg to look at and in the report; a damaged or cut-off one is named" \
+    || bad "iPhone .heic photos failed"
+from smokelib import *
+import pillow_heif
+from PIL import ImageChops, ImageDraw, ImageStat
+pillow_heif.register_heif_opener()
+d = tmp(); pipe = os.path.join(d, "_pipeline"); ph = os.path.join(d, "site_photos"); os.makedirs(ph); put(os.path.join(pipe, "build", "report.config.json"), {})
+scene = Image.new("RGB", (800, 600), (150, 155, 150)); ImageDraw.Draw(scene).rectangle((0, 0, 200, 150), fill=(200, 0, 0))
+for o, name in ((1, "IMG_1.HEIC"), (6, "IMG_2.heic"), (3, "IMG_3.heif"), (8, "IMG_4.heic")):
+    e = Image.Exif(); e[0x0112] = o; e.get_ifd(0x8769)[0x9003] = "2026:12:09 10:11:12"
+    {1: scene, 6: scene.transpose(Image.ROTATE_90), 3: scene.transpose(Image.ROTATE_180), 8: scene.transpose(Image.ROTATE_270)}[o].save(os.path.join(ph, name), exif=e.tobytes())
+open(os.path.join(ph, "IMG_5.heic"), "wb").write(b"\0\0\0\x18ftypheic" + b"\0" * 400); open(os.path.join(ph, "IMG_4.JPG"), "wb").write(b"the phone's own")
+r = py("heic_to_jpg.py", ph); assert r.returncode == 2 and "3 converted, 1 already have a .jpg, 1 NOT readable" in r.stdout and "IMG_5.heic" in r.stdout, r.stdout + r.stderr
+assert open(os.path.join(ph, "IMG_4.JPG"), "rb").read() == b"the phone's own" and not [f for f in os.listdir(ph) if f.endswith(".part")], os.listdir(ph)
+off = lambda a, b: max(ImageStat.Stat(ImageChops.difference(a.convert("RGB").resize((80, 60)), b.resize((80, 60)))).mean)
+for k in (1, 2, 3):
+    im = Image.open(os.path.join(ph, f"IMG_{k}.jpg")); assert im.size == (800, 600) and off(im, scene) < 6 and 0x0112 not in im.getexif() and im.getexif().get_ifd(0x8769)[0x9003] == "2026:12:09 10:11:12", (k, im.size, off(im, scene))
+# a file that is cut short, or has its picture data wiped, is named and never half a photo; the others go on
+big = scene.resize((1600, 1200)); big.save(os.path.join(d, "full.heic")); tiled = open(os.path.join(d, "full.heic"), "rb").read(); bad = os.path.join(d, "bad"); os.makedirs(bad)
+at = tiled.index(b"mdat") + 4
+for name, data in (("cut.heic", tiled[:len(tiled) // 2]), ("late.heic", tiled[:-9]), ("wiped.heic", tiled[:at] + b"\xff" * 600 + tiled[at + 600:]), ("good.heic", tiled)): open(os.path.join(bad, name), "wb").write(data)
+r = py("heic_to_jpg.py", bad); assert r.returncode == 2 and "1 converted, 3 NOT readable" in r.stdout and r.stdout.count("only partly copied") == 2, r.stdout + r.stderr
+os.remove(os.path.join(bad, "good.jpg")); more = os.path.join(d, "more"); os.makedirs(more)      # a phone's own data behind the picture is no fault
+for k, tail in enumerate((b"\0", b"\0" * 7, b"\0" * 5000, b"SEFHxxxxxxxxxxxxSEFT")): open(os.path.join(more, f"t{k}.heic"), "wb").write(tiled + tail)
+r = py("heic_to_jpg.py", more); assert r.returncode == 0 and "4 converted" in r.stdout, r.stdout + r.stderr
+put(os.path.join(d, "i.json"), [{"number": 1, "photos": [{"uid": n, "title": n, "path": os.path.join(bad, n + ".heic")} for n in ("cut", "late", "wiped", "good")]}])
+r = py("normalize_photos.py", "--items", os.path.join(d, "i.json"), "--dest", os.path.join(d, "th"), "--dims-out", os.path.join(d, "dims.json")); assert r.returncode == 0 and os.listdir(os.path.join(d, "th")) == ["good.jpg"] and "PHOTOS UNREADABLE : 3" in r.stdout, r.stdout + r.stderr
+# two photos with one name get two
+two = os.path.join(d, "two"); os.makedirs(two); scene.save(os.path.join(two, "IMG_9.heic")); Image.new("RGB", (800, 600), (0, 90, 0)).save(os.path.join(two, "IMG_9.heif"))
+for _ in (1, 2): r = py("heic_to_jpg.py", two); assert r.returncode == 0 and {"IMG_9_heic.jpg", "IMG_9_heif.jpg"} <= set(os.listdir(two)) and len(os.listdir(two)) == 4, os.listdir(two)
+assert "kept the .jpg already there for: IMG_9.heic, IMG_9.heif" in r.stdout, r.stdout
+# the .heic names work in the notes as well
+n = os.path.join(pipe, "data", "n.json"); put(n, {"items": [{"title": "Tray", "description": "Loose.", "photos": ["IMG_1.HEIC", "IMG_2.heic", "IMG_3.jpg", "IMG_4.heic", "IMG_5.heic"]}]})
+r = py("notes_to_items.py", n, "--photos", ph, "--pipeline", pipe); assert r.returncode == 0 and "PHOTOS UNREADABLE : 1" in r.stdout, r.stdout + r.stderr
+it = get(os.path.join(pipe, "data", "items.json"))[0]; assert [p["title"] for p in it["photos"]] == ["IMG_1", "IMG_2", "IMG_3", "IMG_4"] and len(it["photos_unreadable"]) == 1 and all(p["path"].endswith(".jpg") for p in it["photos"]), it
+for p in it["photos"]: t = Image.open(os.path.join(pipe, "build", "thumbs_uniform", p["uid"] + ".jpg")); assert off(t.crop((0, 204, 700, 729)), scene) < 8, p
+PYCHECK
+else
+    echo "  [SKIP] iPhone .heic photos: needs pillow-heif (scripts/install_deps.sh)"
+fi
+
 "$PY" - <<'PYCHECK' 2>&1 && ok "notes_to_items.py: one note in several rooms keeps each room's approved wording; what cannot be told is named and kept aside" \
     || bad "notes_to_items.py gives one room's approved wording to another"
 from smokelib import *
@@ -345,8 +387,10 @@ put(os.path.join(data, "review_sheet.json"), {"order": ["#2", "R1"], "added": [{
 assert get(os.path.join(data, "review_sheet.before-blank-2.json"))["order"] == ["#2", "R1"] and get(os.path.join(data, "review_sheet.json")) == {"imported": ["md5"]}, "the blank report carries the reviewer's rows"
 assert "review_sheet.before-blank-2.json" in r.stdout and not os.path.exists(os.path.join(data, "items.before-blank-2.json")), r.stdout
 p = os.path.join(d, "mnt", "CTX2"); os.makedirs(p); os.makedirs(os.path.join(d, "mnt", "outputs")); open(os.path.join(p, "CTX2-RFI-DRAFT-v3.2.docx"), "wb").close()
-v = lambda: json.loads(py("locate_inputs.py", "ctx2", "--mnt", os.path.join(d, "mnt"), "--json").stdout)["next_version"]
-assert v() == "0.1", v(); open(os.path.join(p, "CTX2-Punch-Report-DRAFT-v0.4.docx"), "wb").close(); assert v() == "0.5", v()
+v = lambda: json.loads(py("locate_inputs.py", "ctx2", "--mnt", os.path.join(d, "mnt"), "--json").stdout)["reports"]
+assert v() == {}, v()
+for n in ("DRAFT-v0.4.docx", "2026-12-09-DRAFT-v0.1.zip", "2026-12-09-DRAFT-v0.2.docx"): open(os.path.join(p, "CTX2-Punch-Report-" + n), "wb").close()
+assert v() == {"CTX2-Punch-Report": "0.4", "CTX2-Punch-Report-2026-12-09": "0.2"}, v()
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "read_comments.py: a range that starts between paragraphs has its text, paragraphs do not run together" \

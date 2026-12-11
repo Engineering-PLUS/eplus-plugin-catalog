@@ -8,7 +8,7 @@ no Task Report and no drawing, so the item pages carry **Location** and
 letterhead, the voice rules, the finish list and the delivery are the same as
 any other report.
 
-The rule from `run-order.md` still holds: build first, ask last. Nothing
+The rule from `run-order.md` still holds: build, deliver, then ask. Nothing
 below waits on the user.
 
 ## 1. Workspace and inputs
@@ -21,8 +21,12 @@ cd <workspace>/_pipeline && bash scripts/install_deps.sh
 ```
 
 Copy the photos into `<workspace>/site_photos/` and the notes file beside
-`_pipeline/`, once. iPhone `.heic` photos do not open in the sandbox: list
-them in the finish list rather than converting them by hand.
+`_pipeline/`, once. With iPhone photos (`.heic`, `.heif`) among them, make them
+readable before you look at any:
+
+```bash
+python3 scripts/heic_to_jpg.py ../site_photos        # writes a .jpg beside each; read what it prints: photos it could not read, names already taken
+```
 
 ## 2. The items: one file, written by you
 
@@ -52,8 +56,9 @@ entry per deficiency, **in the order the notes give them**:
   user's words ("today's walk") or the photos' dates, as `YYYY-MM-DD`; empty if
   none says. An item with no date prints the date of its photos, else the walk
   date when the report has exactly one, else N/A. The finish list names those
-  items: ask for the date with the other gaps, put it in the notes file and run
-  section 3 again.
+  items: ask for the date with the other gaps. One date for the whole walk goes in with
+  `--set inspection_date` (section 4); only dates that differ per item go into the notes
+  file, and section 3 runs again.
 - Precedent (`drafting.md` Step 5) applies as usual when the punch-history
   tools are loaded.
 
@@ -61,7 +66,7 @@ entry per deficiency, **in the order the notes give them**:
 
 ```bash
 python3 scripts/notes_to_items.py data/notes_items.json --photos ../site_photos
-python3 scripts/prefill_config.py --project-name "<project as the user named it>" --version <next> \
+python3 scripts/prefill_config.py --project-name "<project as the user named it>" \
     [--project-folder <project folder>]
 RENDER_ONLY=1 bash scripts/run_pipeline.sh
 ```
@@ -78,14 +83,16 @@ photos and the reviewer's order are carried over. What could not be carried over
 printed under `NOT KEPT` with what brings it back: act on each of those lines before
 you render. Give each note its location, which is how several notes with the same
 words are told apart. Never edit or delete `data/notes_runs.json`. For wording
-alone use `update_report.py --item N ...`. Photos it cannot read (iPhone `.heic`
-among them) are left out and named in the output; say so in the finish list.
+alone use `update_report.py --item N ...`. Photos it cannot open are left out and
+named in the output and in the finish list. A `.heic` name works in `photos` like its `.jpg`.
 
 ## 4. Paperwork, questions, delivery
 
-As `run-order.md` sections 6 to 8: the paperwork, the draft and the finish
-list, one `AskUserQuestion` for the blocking gaps, the answers in one
-`update_report.py` call, then `package.py` once. Another notes walk already in the
+As `run-order.md` sections 6 to 9: the paperwork, `package.py`, the files and the
+finish list, then one `AskUserQuestion` for the blocking gaps and the answers in one
+`update_report.py ... --deliver --fill-in` call. A missing walk date is one of them:
+for a report whose notes give no date at all, `--set inspection_date=YYYY-MM-DD` dates
+the cover, the file name and every item (one whose photo names carry a date shows that). Another notes walk already in the
 folder is left where it is; no `--keep-previous` is needed. A change after delivery is
 `update_report.py`, as for any report.
 

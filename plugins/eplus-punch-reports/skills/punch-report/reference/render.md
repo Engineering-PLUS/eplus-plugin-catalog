@@ -212,4 +212,4 @@ main thread, not a renderer edit. Any test render or negative-control file
 goes under `build/_scratch/`, never beside the real output, and is never
 removed by the worker.
 
-Next: `reference/verify-and-deliver.md` (verify the OOXML, keep it editable, deliver once).
+Next: `reference/verify-and-deliver.md` (verify the OOXML, keep it editable, deliver).
