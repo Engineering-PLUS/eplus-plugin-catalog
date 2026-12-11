@@ -337,6 +337,8 @@ RENDER_ONLY=1 bash scripts/run_pipeline.sh
 python3 scripts/package.py <workspace> "<deliver to>"              # --replace only when the user said so
 python3 scripts/update_report.py --set issuance_date=2026-09-30 --set ep_project_no=27625 --deliver "<deliver to>" --fill-in
 
+#         "was edited after it was delivered" / "is open in Word" in the output: ask the user to save and
+#         close the file, then bring the edits into this same version -> reference/run-order.md 8
 # Step 11 Any later change: one surgical command, the next version, seconds, no worker
 python3 scripts/update_report.py --task-report "<Task Report>.pdf" --deliver
 python3 scripts/update_report.py --item 12 --description "..." --deleted-pins keep --deliver

@@ -335,6 +335,9 @@ def main():
     ap.add_argument('--max-distance', type=float, default=0.05,
                     help='refuse a photo match worse than this')
     args = ap.parse_args()
+    if args.reviewed_docx.lower().endswith('-cover.docx'):
+        sys.exit('ERROR: a cover cannot be imported, it has no items. A fact typed there (a name, an address, a date) goes in with '
+                 'update_report.py --set; anything else is copied onto the new cover in Word. Nothing was changed.')
 
     with open(args.items, encoding='utf-8') as fh:
         items = json.load(fh)

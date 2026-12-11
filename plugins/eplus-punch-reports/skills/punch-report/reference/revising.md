@@ -103,6 +103,11 @@ update; the first run ran it.
   an import: `package.py` refuses a report from before the last change
   (`update_report.py --deliver` renders by itself).
 
+  **Edits found by a delivery** (the packager's `was edited after it was delivered`, or
+  `is open in Word`) take the same import, after the user has said yes and saved the file,
+  and go into the version just delivered: `run-order.md`, section 8, "Somebody edited the
+  earlier file".
+
   Comments come back with `scripts/read_comments.py`;
   apply each with `update_report.py --item N ...`. Deliver once, after the last
   change.

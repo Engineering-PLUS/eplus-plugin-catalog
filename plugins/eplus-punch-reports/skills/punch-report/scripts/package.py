@@ -154,6 +154,7 @@ STRAY_PIPELINE_DIRS = {"template", "templates"}
 PIPELINE_SUPPLIED_DIRS = {"covers"}
 PREV = "previous-versions/"
 SUPERSEDED = PREV + "SUPERSEDED.txt"
+SAVED = "review/edited/"       # under _pipeline/: the edited files a delivery found, where the import can read them
 DELIVERIES = "_pipeline/data/deliveries.json"
 # export_pdf.py's copies (and their stapled form); a PDF the user exported from Word is theirs
 CONVENIENCE_RE = re.compile(r"-convenience(?:-stapled|-\d+)*\.pdf$", re.I)
@@ -399,6 +400,12 @@ def has_cover(cfg):
     return (cfg.get("cover_mode") or ("none" if cfg.get("include_cover") is False else "template")) == "template"
 
 
+def is_open(dest, name):
+    """Whether somebody has this file open in Word or Excel: their lock file stands beside it."""
+    return name.lower().endswith((".docx", ".xlsx")) \
+        and any(f.startswith("~$") and f[2:] in (name, name[2:]) for f in os.listdir(dest))
+
+
 def untouched(dest, stem, ws, cfg):
     """None when the delivery called stem in dest is this workspace's own and nobody changed or opened
     it since, so the answers to the closing questions can go into the same version; else why not."""
@@ -420,7 +427,7 @@ def untouched(dest, stem, ws, cfg):
             if tail == ".docx":
                 return f"{name} is no longer in the folder"
             continue
-        if any(f.startswith("~$") and f[2:] in (name, name[2:]) for f in here):
+        if is_open(dest, name):
             return f"{name} is open in Word"
         if md5_of(os.path.join(dest, name)) not in ours:
             return f"{name} was changed since it was delivered"
@@ -465,6 +472,20 @@ def superseded(dest, stem, keep_names, ws):
         elif delivery_stem(f) in were and re.search(r"\.(?:docx|zip|xlsx)$|-convenience(?:-stapled|-\d+)*\.pdf$", f, re.I) \
                 or any(re.fullmatch(re.escape(o) + r"-Review(?:-\d+)?\.xlsx", f, re.I) for o in only):
             (zips if f.lower().endswith(".zip") else out).append(os.path.join(dest, f))
+    # a file the package being replaced already holds as an earlier version, left here because it was open: its own
+    # package is gone, so nothing else tells whose it is
+    held = set()
+    for z in zips + [os.path.join(dest, stem + ".zip")]:
+        if zipfile.is_zipfile(z) and not why_kept(z, ws):
+            with zipfile.ZipFile(z) as zf:
+                held |= {n[len(PREV):].lower() for n in zf.namelist() if n.startswith(PREV)}
+    stand = {f.lower() for f in os.listdir(dest)}
+    for f in sorted(os.listdir(dest)):
+        p = os.path.join(dest, f)
+        own = any(n.lower() == f.lower()[:-len("-Review.xlsx")] for _, n, _ in packages(dest, base)) if f.lower().endswith("-review.xlsx") \
+            else delivery_stem(f) + ".zip" in stand
+        if f.lower() in held and f.lower().endswith((".docx", ".xlsx")) and f not in keep_names and p not in out and not own:
+            out.append(p)
     other = {z: why_kept(z, ws) for z in zips}
     other = {z: why for z, why in other.items() if why}
     stems = {delivery_stem(os.path.basename(z)) for z in other}
@@ -965,8 +986,27 @@ def has_comments(path):
         return False
 
 
-def say_edited(ws, path, how):
-    """One line for a delivered file somebody changed: what became of the change."""
+def say_open(ws, path, how):
+    """One line for an earlier file somebody has open: what is typed there and not saved cannot be seen here."""
+    n = os.path.basename(path)
+    if n.lower().endswith("-cover.docx"):
+        return (f"WARNING     : {n} is open in Word. It stays in the folder, and what was changed in it is NOT in this version. ASK the "
+                "user whether they changed it. A cover cannot be imported: a fact typed there (a name, an address, a date) goes in with "
+                "update_report.py --set ... --deliver --fill-in; anything else they copy onto the new cover in Word")
+    left = imported_from(ws, path)
+    if left is not None:
+        return ((f"WARNING     : {n} is still open in Word or Excel. Its wording as last saved was imported, so do not import it again; these "
+                 f"points were left open, check each one before telling the user: {'; '.join(left)}." if left else
+                 f"note        : {n} is still open in Word or Excel. What was saved in it was imported, so this version has it.")
+                + " Only what was typed since is not here. If nobody has it open, the leftover ~$ file beside it can be deleted")
+    return (f"WARNING     : {n} is open in Word or Excel. It stays in the folder, and what was changed in it"
+            + (", the part already saved included," if how else "") + " is NOT in this version. ASK the user whether they "
+            "changed it; if so, to save and close it, and then bring the edits into this version (run-order.md, section 8)")
+
+
+def say_edited(ws, path, how, replaced=False):
+    """One line for a delivered file somebody changed: what became of the change. replaced: this delivery
+    puts a new file under the same name."""
     n = os.path.basename(path)
     kept = f"The edited file is kept inside the new package as {PREV}{n}."
     if not how:
@@ -974,10 +1014,11 @@ def say_edited(ws, path, how):
     if how == "unknown" and imported_from(ws, path) is None:
         return (f"WARNING     : nobody can tell whether {n} was edited after it was delivered: its package is not in this folder "
                 f"and nothing here is surely the file as it was delivered. If somebody edited it, those edits are NOT in this version. {kept} "
-                "Tell the user, and ask whether it was edited")
+                f"Tell the user, and ask whether it was edited. If so: {bring_in(n, replaced)}")
     if n.lower().endswith("-cover.docx"):
         return (f"WARNING     : {n} was edited after it was delivered, and this version has the generated cover, without those "
-                f"edits. {kept} Tell the user, and copy the edits (a logo, a line) onto the new cover in Word.")
+                f"edits. {kept} Tell the user. A fact typed there (a name, an address, a date) goes in with update_report.py --set ... "
+                f"--deliver --fill-in; anything else (a logo, a line of their own) they copy onto the new cover in Word. The edited cover: {SAVED}{n}")
     comments = " It carries Word comments: check that each one is in this version (scripts/read_comments.py)." \
         if n.lower().endswith(".docx") and has_comments(path) else ""
     left = imported_from(ws, path)
@@ -993,16 +1034,23 @@ def say_edited(ws, path, how):
                 f"its photos could not be compared. If somebody replaced one, that is NOT in this version. {kept} Tell the user, and ask")
     if how == "comments":
         return (f"WARNING     : {n} got Word comments after it was delivered. Check that every change they ask for is in this "
-                f"version before telling the user (scripts/read_comments.py). {kept}")
+                f"version before telling the user (scripts/read_comments.py {SAVED}{n}). {kept}")
     around = "" if how not in ("around", "both") else (       # an import only names it
         " What was put on page 1, on the contents page or in the header or footer is NOT in this version and cannot be imported: "
         "copy it over in Word.")
     if how == "around":
         return f"WARNING     : {n} was edited after it was delivered.{around} {kept} Tell the user.{comments}"
-    way = ("scripts/review_sheet.py import build <that file>" if n.lower().endswith(".xlsx")
-           else "scripts/import_reviewed_docx.py (reference/revising.md)")
     return (f"WARNING     : {n} was edited after it was delivered, and those edits are NOT in this version. {kept} "
-            f"Tell the user, and bring the edits in with {way}.{around}{comments}")
+            f"Tell the user, ASK them to save the file if it is still open, and whether to bring the edits into this version. "
+            f"On yes: {bring_in(n, replaced)}{around}{comments}")
+
+
+def bring_in(name, replaced):
+    """How the edits of a delivered file get into the version just delivered."""
+    again = "" if replaced else " (or the file in the folder, when it is there again: that one was saved later)"
+    script = "review_sheet.py import build" if name.lower().endswith(".xlsx") else "import_reviewed_docx.py"
+    return (f"python3 scripts/{script} {SAVED}{name}{again} and then "
+            "python3 scripts/update_report.py --deliver \"<this folder>\" --fill-in (run-order.md, section 8).")
 
 
 def carried(ws, old, zips, again, overwritten, staged=""):
@@ -1197,6 +1245,9 @@ def prune(dest, zip_path=None):
             if "/" in name or not os.path.isfile(p) or delivery_stem(name) == delivery_stem(os.path.basename(zip_path)):
                 continue                             # this package's own report never leaves
             if os.path.getsize(p) != info.file_size or crc_of(p) != info.CRC:
+                continue
+            if is_open(dest, name):
+                print(f"kept        : {name} stays in the folder, somebody has it open; the next delivery tidies it away")
                 continue
             try:
                 os.remove(p)
@@ -1464,7 +1515,11 @@ def main():
         print(f"carried over: {len(back)} file(s) of versions before those go along, under {PREV}: "
               + ", ".join(n for n, _ in back))
     for p, how in edited:
-        print(say_edited(ws, p, how))
+        if p in lost or not is_open(dest, os.path.basename(p)):      # lost: this delivery takes its name, open or not
+            print(say_edited(ws, p, how, p in lost))
+    for p in old:
+        if is_open(dest, os.path.basename(p)):
+            print(say_open(ws, p, dict(edited).get(p)))
     if old_zips:
         print(f"superseded  : {len(old_zips)} earlier package(s), replaced by this one and never packed into it: "
               + ", ".join(os.path.basename(p) for p in old_zips))
@@ -1472,6 +1527,11 @@ def main():
         for f in files:
             print("  ", os.path.relpath(f, ws))
         return 0
+
+    # The edited files leave the folder, so the import finds them here (never packaged: the package has them).
+    for p, _ in edited:
+        os.makedirs(os.path.join(ws, "_pipeline", SAVED), exist_ok=True)
+        shutil.copyfile(p, os.path.join(ws, "_pipeline", SAVED, os.path.basename(p)))
 
     # On record before anything is placed: a delivery cut off half way is still this workspace's own.
     made = deliveries(ws)

@@ -39,7 +39,9 @@ project folder and is shown; only then come the finish list and one question rou
 The answers go into that same version (`update_report.py --deliver --fill-in`), so one
 run leaves one version, as since 0.9.9 (field result 2026-10-06: v0.1, then v0.2 for the
 cover answers minutes later). A copy somebody changed or opened in the meantime is
-never replaced: the answers then make the next version. `data/deliveries.json` holds the
+never replaced: the answers then make the next version. When a delivery finds that
+somebody edited the earlier file in Word, or has it open, Claude asks them to save it and
+then puts their edits into the version it has just delivered (0.9.21). `data/deliveries.json` holds the
 name and the checksums of every delivery; that is how the scripts know their own files.
 
 **The walk date is in the file name (0.9.20).**

@@ -336,10 +336,12 @@ print are for the user, so pass them on in the final message:
   that also covers an earlier visit; both are right.
 - `WARNING : ... was edited after it was delivered`: read the whole line. It says
   what is missing from this version and what to do about it. Tell the user exactly
-  that, name the file (it is kept inside the new package), and import it only when
-  the line asks for it (`reference/revising.md`, "A reviewed .docx comes back").
+  that, name the file (it is kept inside the new package), and when the line says ASK,
+  ask (section 8, "Somebody edited the earlier file").
   Points it calls left open are not in this version. A line that starts with `note`
   needs no action.
+- `WARNING : ... is open in Word or Excel`: the same question; what is not saved yet
+  nobody can see from here.
 - `WARNING : nobody can tell whether ... was edited`, or `its photos could not be
   compared`: name the file, say it is kept in the new package under
   `previous-versions/`, and ask the user whether somebody edited it.
@@ -371,10 +373,36 @@ delivered. When somebody changed that file in the meantime, or has it open in Wo
 it says so and delivers the next version instead; their copy is kept inside the new
 package. Tell the user which of the two happened. A walk date given here goes into
 the file name too, so the report gets a new name and the one without the date leaves
-the folder like any earlier version. `--fill-in` is for these answers only; every
-later change is a new version (section 10). When a PDF was delivered with the draft
+the folder like any earlier version. `--fill-in` is for what is asked right after a
+delivery, these answers and the edits below; every later change is a new version
+(section 10). When a PDF was delivered with the draft
 (only on request), the answers make the next version too: export the PDF again
 (`scripts/export_pdf.py`) and deliver it with `package.py ... --pdf --replace`.
+
+**Somebody edited the earlier file.** The new version is delivered first, as always;
+then the user decides about their edits. One question, on its own or with the others
+above, after any later delivery too. Say which file was changed, that the edits are not
+in the new version yet, and ask them to **save the file and close it in Word** first.
+Options: "Saved, add my edits" and "Leave them out". On yes, from `_pipeline/`:
+
+```bash
+python3 scripts/import_reviewed_docx.py "<the file>"      # a review sheet: scripts/review_sheet.py import build "<the file>"
+python3 scripts/update_report.py --deliver "<the same folder>" --fill-in
+```
+
+`<the file>` is the one in the project folder when it is there (look again now: it stayed
+because it was open, or Word saved it anew), else the copy the packager's line names
+(`review/edited/...`). When this delivery put a new file under the same name (a
+review sheet beside the report, or `--replace`), it is that copy, and also the one in the
+folder if the user has saved there since. In a workspace rebuilt from the package the copy
+is `../previous-versions/<name>`. Act on every line the import prints before the second command
+(`reference/revising.md`, "A reviewed .docx comes back"); where the edit and a change
+made since are about the same item, tell the user which wording is in. The edits are then
+in the version just delivered. Close by naming the items that changed and anything that
+could not be brought in. On "Leave them out": a file that is still in the project folder
+stays there and goes into the package with the next delivery, any other is kept inside
+the package; say which. When the next delivery names that file again and the user has not
+changed it since, do not ask again. A cover cannot be imported: its line says what to do.
 
 **With no folder connected**, a typed folder name delivers nothing: offer
 "Connect the project folder now". On that answer say "I'll open the folder
