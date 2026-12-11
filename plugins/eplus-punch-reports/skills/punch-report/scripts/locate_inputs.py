@@ -55,7 +55,9 @@ def norm(s):
 def find_mnt(explicit):
     if explicit:
         return explicit if os.path.isdir(explicit) else None
-    cands = sorted(glob.glob("/sessions/*/mnt"))
+    # $HOME is this session's own folder; /sessions also holds every other session.
+    cands = [os.path.join(os.path.expanduser("~"), "mnt")]
+    cands = [c for c in cands if os.path.isdir(c)] or sorted(glob.glob("/sessions/*/mnt"))
     with_outputs = [c for c in cands if os.path.isdir(os.path.join(c, "outputs"))]
     return (with_outputs or cands or [None])[0]
 
@@ -83,7 +85,7 @@ def scan(folder, depth=3):
                 found["profile"] = p
             elif fl.endswith(".zip") and "punch-report" in fl:
                 found["packages"].append(p)
-            elif fl.endswith(".docx") and VERSION_RE.search(f) and not fl.startswith("~$") \
+            elif fl.endswith(".docx") and VERSION_RE.search(f) and "punch" in fl and not fl.startswith("~$") \
                     and not fl.endswith("-cover.docx"):
                 found["drafts"].append(p)
             elif fl.endswith(PHOTO_EXT) and not fl.startswith("~$"):

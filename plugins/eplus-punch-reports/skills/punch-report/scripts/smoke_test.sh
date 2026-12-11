@@ -845,7 +845,7 @@ rc, out = run(f"{base}/tasks.json#{hashlib.sha256(tasks).hexdigest()}", f"{base}
 assert rc == 0 and "1 tasks, 1 photos (1 with download_url)" in out and "1 sheets, 1 titled" in out and out.count("sha ok") == 2, out
 assert open(os.path.join(dest, "tasks.json"), "rb").read() == tasks
 rc, out = run(f"{base}/tasks.json#" + "0" * 64)
-assert rc != 0 and "SHA256 MISMATCH" in out and not os.path.exists(os.path.join(dest, "tasks.json")), out
+assert rc != 0 and "SHA256 MISMATCH" in out and open(os.path.join(dest, "tasks.json"), "rb").read() == tasks, out   # the earlier good file stays
 rc, out = run(f"{base}/photos.json")
 assert rc != 0 and "HTTP 404" in out and "expired" in out, out
 assert "Permission denied" not in out, out

@@ -31,9 +31,9 @@ explanation and the user cancelled it. So:
 - **Every command finishes inside one call.** The shell tool stops a call at
   its timeout (177 s by default) and stops anything the call left running in
   the background when it returns, `nohup` and `setsid` included. So pass
-  `timeout_ms: 600000` on the data pass, the render, `update_report.py` and
-  `package.py`, never background a step, and never test for a running script
-  with `pgrep -f <name>`: it matches the shell that is asking. Field result
+  `timeout_ms: 600000` on the install and smoke test, the data pass, the
+  render, `update_report.py` and `package.py`, never background a step, and
+  never test for a running script with `pgrep -f <name>`: it matches the shell that is asking. Field result
   2026-10-06: a backgrounded delivery was killed mid-write, `pgrep -f` reported
   it still running, and a second packager was started on top of it.
 - **Facts come from records, never from memory.** Client, address, EP number,
@@ -47,11 +47,14 @@ explanation and the user cancelled it. So:
 ## 1. Find the inputs: one command
 
 ```bash
-S=/sessions/<session>/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-punch-reports/skills/punch-report
+S="$HOME/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-punch-reports/skills/punch-report"
 python3 "$S/scripts/locate_inputs.py" "<what the user typed>"
 ```
 
-`<session>` is the first path segment under `/sessions/` (`ls /sessions`).
+`$HOME` is this session's own folder, `/sessions/<session>`. Do not look the
+name up with `ls /sessions`: it lists every session on the machine.
+Set `S` again in every later call that uses `"$S"`; a new shell call does not
+keep it.
 It reports the **project folder** (the connected folder whose name matches
 the argument, else the only one connected), where to **deliver**, the **next
 version** (from that folder's own `-DRAFT-vN.N` files), and the inputs it
@@ -60,9 +63,19 @@ an earlier package.
 
 - **Project folder NONE:** carry on. Build and deliver into the session
   outputs folder it names. Section 7 asks for the folder; nothing before it.
-- **An earlier package in the project folder** (`*-Punch-Report-*.zip`): this
-  is a revision. Go to `reference/revising.md`; it starts from that package
-  and changes only what changed.
+- **An earlier package in the project folder** (`*-Punch-Report-*.zip`) **and
+  a request about that report** (change, finish, answer, re-issue): this is a
+  revision. Go to `reference/revising.md`; it starts from that package and
+  changes only what changed.
+- **An earlier package, and a request for a new walk** (another visit, date or
+  set of pins): a fresh run, not a revision. Build a fresh workspace, never
+  `--from-package`; `prefill_config.py --project-folder` still reads the client
+  profile from that package. The earlier walk's Task Report PDF does not hold
+  the new pins, so treat this run as having none. Deliver as
+  usual, without `--keep-previous`: the packager sees that the earlier report
+  covers other pins, prints a `kept` line and leaves it. Say in
+  the final message that the new report took the next version number and the
+  earlier walk's report was left as it is.
 - **The route** is the line `locate_inputs.py` prints; follow it.
 - **No connector, a Task Report PDF on disk:** the `plangrid` tools are not
   loaded, the sign-in fails or the calls error. Build from the PDF
@@ -93,7 +106,12 @@ an earlier package.
   (the cover plus three blank item pages to fill in by hand, two Word files),
   up to two PlanGrid projects whose names come closest, or **I'll add the
   inputs** (a pull, a Task Report PDF, or photos and notes in the folder, then
-  tell you). A project picked from the options is a normal run. An empty
+  tell you). **No connector and nothing on disk** (the `plangrid` tools are not
+  loaded, the sign-in fails or every call errors, and there is no pull, Task
+  Report PDF, photos or notes) gets the same one question: say in one sentence
+  that PlanGrid cannot be reached, leave out the project options, which cannot
+  be listed, and word the last one **I'll add the inputs or reconnect
+  PlanGrid**. A project picked from the options is a normal run. An empty
   report is built and delivered like this, and nothing else from sections 3
   to 6 applies. **A user who asks for a blank or empty report in so many
   words** gets the same, with no question: the item pages carry Location and
@@ -137,7 +155,7 @@ cd <workspace>/_pipeline && bash scripts/install_deps.sh && bash scripts/smoke_t
 ```
 
 `<workspace>` is in the session outputs folder, named after the report
-(`/sessions/<session>/mnt/outputs/<project>-punch-<walkdate>/`). The stamper
+(`$HOME/mnt/outputs/<project>-punch-<walkdate>/`). The stamper
 lays out the template, copies the plugin's scripts, makes the tree writable,
 and exits non-zero naming anything missing. **Do not write your own `cp`
 lines for this, and do not let a worker.** Then copy the inputs in once,
@@ -147,16 +165,30 @@ The project folder stays read-only until delivery.
 
 `${CLAUDE_PLUGIN_ROOT}` is the host-side path of the same folder (Read and
 Grep use it); it does not exist inside the sandbox, so do not `find /` for it.
-Nobody edits the scripts during a run. If a step needs a code change, the main
-thread makes the smallest edit in the workspace copy, records it in
-`LESSONS-LEARNED.md`, and files it with `report_issue` before delivering.
+Workers never edit the scripts. If the run cannot deliver without a code
+change, the main thread makes the smallest edit in place in the workspace copy
+(never a `_v2` copy), records it in `LESSONS-LEARNED.md`, and files it with
+`report_issue` before delivering; a later run starts from the plugin's scripts
+and will not have it.
 
 ## 3. Data, then the cover from records
 
 ```bash
-bash scripts/run_pipeline.sh            # consolidate, photos, sheet clips; stops before drafting
+bash scripts/run_pipeline.sh            # scope rules in front (below); consolidate, photos, sheet clips; stops before drafting
 python3 scripts/prefill_config.py --project-name "<PlanGrid project name>" --version <next version> \
     [--project-folder <project folder>] [--building "<only if a source on record states it>"]
+```
+
+**Scope rules go in front of the data pass**, only the ones in force: the
+user's own words, and the `drop_phrases` list in the client profile (the
+project folder's, or the one in the newest package there:
+`unzip -p "<package>.zip" client-profile.json`), which the pipeline does not
+read by itself. Write them into the workspace `CLAUDE.md`, "This report's
+values".
+
+```bash
+SCOPE=11-30 TITLE="Visit 2" CREATED_AFTER=2026-08-31 DROP_PHRASES="Observation only for record; <another>" \
+    bash scripts/run_pipeline.sh
 ```
 
 `prefill_config.py` fills `report.config.json` from `client-profile.json`
@@ -270,6 +302,13 @@ In this order, short:
    shown (field result 2026-10-06). Say that the report is delivered as soon
    as they answer, whatever the answers.
 
+**With no folder connected**, a typed folder name delivers nothing: offer
+"Connect the project folder now". On that answer say "I'll open the folder
+picker; choose the project folder and the report goes there", then call
+`request_cowork_directory` (the draft exists, so the rule at the top no longer
+holds it back) and deliver with the answers in one call, which also records the
+folder: `python3 scripts/update_report.py --set ... --deliver "<folder name>"`.
+
 ## 8. Apply the answers, then deliver once
 
 All the answers in **one** `update_report.py` call, from `_pipeline/`, with
@@ -286,12 +325,32 @@ python3 scripts/package.py <workspace> "<deliver to>"
 The one write to the project folder in the run, and it lands as v0.1 with the
 answers in it. The package is built and checked in the workspace and copied
 over only when complete, so a cut-short delivery never leaves a broken file
-in the folder; just run the same command again. It never overwrites. **The
+in the folder; just run the same command again (a file ending in `.part` is an
+unfinished copy, which the next delivery replaces). It also refuses when something
+changed after the last render, or when the last render or `update_report.py` call
+stopped with an error: repeat that call if its changes are missing, run
+`RENDER_ONLY=1 bash scripts/run_pipeline.sh`, then deliver again. It never overwrites. **The
 folder keeps only the current version and the inputs**: earlier versions of
 the report already there (body, cover, review sheet) are written into the new
-package under `previous-versions/`, an earlier package is replaced (never put
-inside the new one), and both leave the folder only after the new zip is
-verified. If the app
+package under `previous-versions/`, with the versions the earlier package still
+held; the earlier package is replaced (never put inside the new one), and both
+leave the folder only after the new zip is verified. Three lines the packager can
+print are for the user, so pass them on in the final message:
+
+- `kept : ...`: an earlier report stays where it is, next to the new one, because
+  it is another walk's, or because the packager cannot tell it apart or cannot
+  open it. Pass on the reason the line gives.
+- `WARNING : ... was edited after it was delivered`: read the whole line. It says
+  what is missing from this version and what to do about it. Tell the user exactly
+  that, name the file (it is kept inside the new package), and import it only when
+  the line asks for it (`reference/revising.md`, "A reviewed .docx comes back").
+  Points it calls left open are not in this version. A line that starts with `note`
+  needs no action.
+- `WARNING : nobody can tell whether ... was edited`, or `its photos could not be
+  compared`: name the file, say it is kept in the new package under
+  `previous-versions/`, and ask the user whether somebody edited it.
+
+If the app
 has not allowed deletes in that folder yet, the packager prints `CLEANUP
 PENDING` and three steps. **Step 1: post the message it prints, as written,
 before asking for anything.** It names every file that will be deleted, says
@@ -329,7 +388,7 @@ the drafts, re-renders, verifies, logs the change in `PROCESS-LOG.md`, and with
 ```bash
 python3 scripts/update_report.py --set client_display_name="ServerFarm CTX2" --set ep_project_no=27625 \
     --set issuance_date=2026-09-30 --deliver
-python3 scripts/update_report.py --task-report "/sessions/<session>/mnt/<folder>/PlanGrid Task Report.pdf" --deliver
+python3 scripts/update_report.py --task-report "$HOME/mnt/<folder>/PlanGrid Task Report.pdf" --deliver
 python3 scripts/update_report.py --item 12 --description "..." --deliver
 python3 scripts/update_report.py --deliver "<newly connected folder>"
 ```
@@ -337,8 +396,11 @@ python3 scripts/update_report.py --deliver "<newly connected folder>"
 **Several answers go in ONE call**, so the folder gets one new version, not
 one per answer (field result 2026-09-23: a date, then a folder, then a Task
 Report gave three renders and two deliveries a minute apart). A delivery to a
-folder that holds a Task Report PDF uses it automatically when the report has
-no pin clips yet, in the same call. Every `--deliver` tidies the folder as in
+folder that holds a Task Report PDF with a page for at least one of this
+report's pins uses it in the same call while the report has no pin clips.
+Another walk's export is named and not used. One
+`--item` per call; for several items in one call use `--edits`. If it says the Task
+Report PDF cannot be read, ask for the file again; the other changes went through. Every `--deliver` tidies the folder as in
 section 8, including `CLEANUP PENDING`.
 
 Do not start a worker, re-read references, re-run the data steps or re-draft

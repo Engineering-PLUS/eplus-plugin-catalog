@@ -50,8 +50,12 @@ try:
 except ImportError:  # older PyMuPDF
     import fitz
 
+from fetch_photos import photo_metadata, photo_name
+
 ITEM_RE = re.compile(r"^#(\d+)\b", re.M)
 SHEET_RE = re.compile(r"Sheet\s*\n(\S+)")
+# An item page always prints its Status; a pin placed on no drawing prints no Sheet.
+STATUS_RE = re.compile(r"^Status\s*$", re.M)
 POINT_RE = re.compile(r"([\-\d.]+) ([\-\d.]+) [ml]")
 # PlanGrid's clip paths close either with an explicit point back to the start
 # or with "h" alone, so capture any run of m/l points and take their extent.
@@ -152,23 +156,7 @@ def main():
 
     pull = os.path.abspath(args.pull)
     meta_path = os.path.join(pull, "mcp_photo_urls.json")
-    photo_meta = json.load(open(meta_path, encoding="utf-8")) if os.path.isfile(meta_path) else {}
-    if not photo_meta:
-        # photos inline on get_tasks rows (MCP 0.7+); fetch_photos.py normally
-        # materialises mcp_photo_urls.json from them first, but do not depend on it
-        tp = os.path.join(pull, "tasks.json")
-        if os.path.isfile(tp):
-            data = json.load(open(tp, encoding="utf-8"))
-            rows = data.get("tasks", []) if isinstance(data, dict) else data
-            for t in rows or []:
-                if isinstance(t.get("photos"), list) and t.get("number") is not None:
-                    key = str(t["number"])
-                    bucket = photo_meta.setdefault(key, [])
-                    seen_uids = {p.get("uid") for p in bucket}
-                    for p in t["photos"]:
-                        if isinstance(p, dict) and p.get("uid") and p["uid"] not in seen_uids:
-                            bucket.append(p)
-                            seen_uids.add(p["uid"])
+    photo_meta = photo_metadata(pull)
     if not photo_meta:
         print(f"WARNING: {meta_path} missing or empty; photos will be named by position, "
               f"and consolidate.py will not be able to index them", file=sys.stderr)
@@ -191,14 +179,15 @@ def main():
         text = page.get_text()
         m = ITEM_RE.search(text)
         sm = SHEET_RE.search(text)
-        if m and sm:
+        if m and (sm or STATUS_RE.search(text)):
             num = int(m.group(1))
             cur = num if (wanted is None or num in wanted) else None
             if cur is None:
                 continue
-            sheet_by_item[str(num)] = sm.group(1)
+            if sm:
+                sheet_by_item[str(num)] = sm.group(1)
             items_found.append(num)
-        elif m or cur is None:
+        elif cur is None:
             continue  # title page, table of contents, or a page before the first item
         num = cur
 
@@ -214,7 +203,7 @@ def main():
                 uid, title = meta_list[k]["uid"], meta_list[k].get("title") or meta_list[k]["uid"]
             else:
                 uid, title = f"unmatched-{num}-{pidx}-{i}", f"item{num}_page{pidx + 1}_photo{i}"
-            fname = f"{uid}__{title}.jpg"
+            fname = photo_name(uid, title)
             if not args.all and os.path.isfile(os.path.join(live_dir, fname)):
                 skipped += 1
                 continue

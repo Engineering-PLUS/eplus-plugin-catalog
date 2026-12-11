@@ -15,8 +15,14 @@ document is built. Do not remove that call.
 
 Changed from the NVA06B version: this reads data/items.json and pulls photos from
 wherever they live (base and delta folders both), rather than globbing one source
-directory. It also picks the canvas orientation from the actual set instead of
-assuming portrait, and names outputs by photo uid so items.json paths stay valid.
+directory, and names outputs by photo uid so items.json paths stay valid. The
+canvas is always 700 x 933: gen_report.js draws every photo at that 3:4 shape, so
+a landscape canvas (used until 0.9.18 when most photos were landscape) came out
+squeezed to about half its width.
+
+A photo that cannot be opened (a damaged file, an iPhone .heic) never stops the
+run: it is taken off its item, listed in the item's "photos_unreadable" in
+items.json, and named in the output.
 
 Usage:
     python3 normalize_photos.py --items data/items.json --dest images/thumbs_uniform
@@ -24,12 +30,10 @@ Usage:
 import argparse
 import json
 import os
-from collections import Counter
 
 from PIL import Image, ImageOps
 
-PORTRAIT = (700, 933)
-LANDSCAPE = (933, 700)
+CANVAS_W, CANVAS_H = 700, 933   # matches PHOTO_H_DXA in gen_report.js
 
 
 def main():
@@ -41,44 +45,50 @@ def main():
     args = ap.parse_args()
 
     items = json.load(open(args.items, encoding="utf-8"))
-    photos = [p for i in items for p in i["photos"]]
     os.makedirs(args.dest, exist_ok=True)
 
-    # Decide canvas orientation from the majority of the set, after EXIF correction.
-    orients = Counter()
-    for p in photos:
-        with Image.open(p["path"]) as im:
-            im = ImageOps.exif_transpose(im)
-            orients["portrait" if im.height >= im.width else "landscape"] += 1
-    canvas_w, canvas_h = PORTRAIT if orients["portrait"] >= orients["landscape"] else LANDSCAPE
-    print(f"orientation mix: {dict(orients)} -> canvas {canvas_w}x{canvas_h}")
+    dims, rotated, unreadable = {}, 0, []
+    for item in items:
+        for p in list(item["photos"]):
+            try:
+                with Image.open(p["path"]) as raw:
+                    before = raw.size
+                    im = ImageOps.exif_transpose(raw)   # MUST precede resize
+                    if im.size != before:
+                        rotated += 1
+                    im = im.convert("RGB")
+            except FileNotFoundError:
+                raise   # items.json is from another session: re-run consolidate.py, drop nothing
+            except (OSError, SyntaxError, ValueError) as e:   # what PIL raises on a damaged or unknown file
+                item["photos"].remove(p)
+                item.setdefault("photos_unreadable", []).append(os.path.basename(p["path"]))
+                unreadable.append(f"#{item['number']} {os.path.basename(p['path'])}: {str(e)[:80]}")
+                continue
 
-    dims, rotated = {}, 0
-    for p in photos:
-        with Image.open(p["path"]) as raw:
-            before = raw.size
-            im = ImageOps.exif_transpose(raw)   # MUST precede resize
-            if im.size != before:
-                rotated += 1
-            im = im.convert("RGB")
-
-            scale = min(canvas_w / im.width, canvas_h / im.height)
+            scale = min(CANVAS_W / im.width, CANVAS_H / im.height)
             new = (max(1, round(im.width * scale)), max(1, round(im.height * scale)))
             im = im.resize(new, Image.LANCZOS)
 
-            canvas = Image.new("RGB", (canvas_w, canvas_h), "white")
-            canvas.paste(im, ((canvas_w - new[0]) // 2, (canvas_h - new[1]) // 2))
+            canvas = Image.new("RGB", (CANVAS_W, CANVAS_H), "white")
+            canvas.paste(im, ((CANVAS_W - new[0]) // 2, (CANVAS_H - new[1]) // 2))
 
             name = f"{p['uid']}.jpg"
             canvas.save(os.path.join(args.dest, name), "JPEG",
                         quality=args.quality, optimize=True)
-            dims[name] = [canvas_w, canvas_h]
+            dims[name] = [CANVAS_W, CANVAS_H]
+    if unreadable:
+        with open(args.items, "w", encoding="utf-8") as fh:
+            json.dump(items, fh, indent=2)
 
     os.makedirs(os.path.dirname(os.path.abspath(args.dims_out)) or ".", exist_ok=True)
     json.dump(dims, open(args.dims_out, "w", encoding="utf-8"), indent=1)
 
     total_mb = sum(os.path.getsize(os.path.join(args.dest, n)) for n in dims) / 1e6
     print(f"normalized {len(dims)} photos ({rotated} EXIF-rotated) -> {args.dest}")
+    if unreadable:
+        print(f"PHOTOS UNREADABLE : {len(unreadable)}, left out of the report; say so in the finish list")
+        for u in unreadable:
+            print(f"   {u}")
     print(f"total embedded size: {total_mb:.1f} MB")
     print(f"wrote {args.dims_out}")
 

@@ -14,6 +14,7 @@ below waits on the user.
 ## 1. Workspace and inputs
 
 ```bash
+S="$HOME/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-punch-reports/skills/punch-report"
 python3 "$S/scripts/locate_inputs.py" "<what the user typed>"     # route: photos and notes
 bash "$S/scripts/init_workspace.sh" <workspace>
 cd <workspace>/_pipeline && bash scripts/install_deps.sh
@@ -47,8 +48,12 @@ entry per deficiency, **in the order the notes give them**:
   order or time; a photo you cannot place goes on no item and into the finish
   list. An item with no photo gets an empty paste row (leave `photos` empty).
 - **Location** is whatever the notes say (room, cabinet, grid line); leave it
-  empty rather than guess. **Date** is the walk date from the notes or the
-  photos' dates; empty if neither says.
+  empty rather than guess. **Date** is the walk date from the notes, the
+  user's words ("today's walk") or the photos' dates, as `YYYY-MM-DD`; empty if
+  none says. An item with no date prints the date of its photos, else the walk
+  date when the report has exactly one, else N/A. The finish list names those
+  items: ask for the date with the other gaps, put it in the notes file and run
+  section 3 again.
 - Precedent (`drafting.md` Step 5) applies as usual when the punch-history
   tools are loaded.
 
@@ -67,11 +72,21 @@ normalises them, and sets `"sheet_clips": false`. A project name in the EPLUS
 form `CLIENT - BUILDING - EP no` fills the cover's client, building and EP
 number; otherwise they show `[MISSING: ...]` and the finish list asks.
 
+To add or correct a note later, edit your notes file and run
+`notes_to_items.py` again: reviewed wording, dropped items, merges, removed
+photos and the reviewer's order are carried over. What could not be carried over is
+printed under `NOT KEPT` with what brings it back: act on each of those lines before
+you render. Give each note its location, which is how several notes with the same
+words are told apart. Never edit or delete `data/notes_runs.json`. For wording
+alone use `update_report.py --item N ...`. Photos it cannot read (iPhone `.heic`
+among them) are left out and named in the output; say so in the finish list.
+
 ## 4. Paperwork, questions, delivery
 
 As `run-order.md` sections 6 to 8: the paperwork, the draft and the finish
 list, one `AskUserQuestion` for the blocking gaps, the answers in one
-`update_report.py` call, then `package.py` once. A change after delivery is
+`update_report.py` call, then `package.py` once. Another notes walk already in the
+folder is left where it is; no `--keep-previous` is needed. A change after delivery is
 `update_report.py`, as for any report.
 
 Next: `reference/run-order.md`, section 6.

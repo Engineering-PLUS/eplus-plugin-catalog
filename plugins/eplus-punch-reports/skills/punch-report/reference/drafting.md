@@ -1,6 +1,6 @@
 # Drafting the wording: Steps 3, 3.5, 4 and 5
 
-Covers reading the sources, the wording-review question, drafting every item into
+Covers reading the sources, the wording mode, drafting every item into
 `data/drafted_items.json`, and checking wording against EPLUS precedent. Assumes
 `data/items.json` and `build/thumbs_uniform/` exist; `data/drafted_items.json` may not.
 
@@ -41,7 +41,9 @@ re-renders in seconds; no worker, no rebuild.
    `templates/item-preview.html` as the reference markup (same fonts, colors,
    two-column photo grid at Word proportions, sheet clip, blank paste-target
    row for photo-less items; photos embedded as data: URIs from the workspace's
-   `build/thumbs_uniform/` and `build/sheet_clips_jpg/`). Use ONE artifact and
+   `build/thumbs_uniform/` and `build/sheet_clips_jpg/`; fill the template with
+   a short script that reads the files, never by typing image data). Use ONE
+   artifact and
    republish it for each item (same URL updates in place), so the user watches
    the item change as they answer. Never ask about an item the user cannot
    currently see.
@@ -54,10 +56,13 @@ re-renders in seconds; no worker, no rebuild.
    --description "..."` (or `--edits <file>.json` for several). Wording the user
    approved or supplied becomes `"origin": "user_reviewed"`: `build_master.py`
    treats it as untouchable (no sanitize rewrites, no voice guard, no
-   recapitalisation); the update script cleans dashes on the way in.
+   recapitalisation); the update script cleans dashes on the way in. No
+   `--deliver` per item: after the last one, run
+   `python3 scripts/update_report.py --deliver` once, so the folder gets one
+   new version.
 
-**Items without photos: default `own_photos`, never a question.** Each
-`no_photos` item renders an empty photo grid as a paste target and appears in
+**Items without photos: default `own_photos`, never a question.** Each item
+with no photo renders an empty photo grid as a paste target and appears in
 the finish list. The other two choices are one command each, afterwards:
 `--item N --photo-mode none` (no grid, no Photos label) or `--item N
 --photo-mode followup` (grid kept; say in the Editor's Note that a revisit is
@@ -91,6 +96,8 @@ with no entry fails the build, so undeterminable items get an entry too.
 | `origin` | yes | Where the wording came from. Free text, but use: `authored` (engineer's own description, polished), `photo_inferred`, `notes_matched`, `undetermined`; **`user_reviewed`** (approved in the Step 3.5 review) and **`reviewer_final`** (recovered from a reviewed .docx) are *protected*: never sanitized, never recapitalised, exempt from the voice guard, and the build fails if `sanitize()` would change them. `review_sheet.py import` writes `reviewer_added` for rows it inserts. |
 | `confidence` | yes | `high` / `medium` / `low`, or `reviewer approved` for protected entries. |
 | `field_note` | no | The engineer's verbatim pin note. Never rendered; carried to the master as `field_note_original` for the review spreadsheet. |
+| `uid` | when two tasks share the number | The task's `uid` from `items.json`. |
+| `removed_photos` | no | Uids or file names of photos a reviewer took out; left out of every later render. An empty list through `--edits` brings them back. |
 | `precedent_note` | no | The EPLUS precedent citation, from `get_punch_item`. Rendered inside the Editor's Note box. |
 | `editor_note` | no | Internal note to the reviewer. Rendered in the red Editor's Note box, deleted before issuing. Exempt from the voice rules. |
 | `photo_mode` | no | For photo-less items: `own_photos` (default, blank paste grid), `none` (no grid, no label), `followup` (blank grid; say why in `editor_note`). |
@@ -120,10 +127,10 @@ Polish to report voice; never change technical meaning.
 
 **Open photos only when the wording needs them.** Every photo opened is an
 image in context for the rest of the drafting turn. Photo-only and
-no-description items always need their photos read. Authored items need them
-only when the wording mode chosen in Step 3.5 is "expand from photos"; in
-"stay close to the engineer's words" mode the note is the description and the
-photo is not opened. Read the normalised thumbnail in `build/thumbs_uniform/`,
+no-description items always need their photos read. For an authored item the
+note is the description and the photo is not opened, unless the note alone does
+not say what the condition is (one word, or a bare question). Read the
+normalised thumbnail in `build/thumbs_uniform/`,
 never the original. Field result 2026-09-10: a worker opened every thumbnail
 one Read at a time for eight items that were all authored.
 
@@ -187,6 +194,18 @@ shows a person, a vehicle, an office interior, or a blank wall, the pin is almos
 certainly a camera misfire. Surface it as *"should this item be in the report?"*
 Do not delete it silently either — that is the human's call.
 
+#### Two tasks with one number
+
+When `consolidate.py` prints `SHARED NUMBERS`, two different PlanGrid tasks carry
+the same number. Write one entry per task and give each its `"uid"` from
+`data/items.json`, beside `"number"`. `build_master.py` stops until every one of
+them has its own text, because looking them up by number printed one finding
+twice and lost the other. The same goes when one of the two is a task PlanGrid
+deleted. To reword or drop one of them later, name it with its uid or the review
+sheet's ref: `update_report.py --item "7 (2)" ...`. A plain shared number changes
+nothing and lists both. The `(2)` counts in report order and can move after a drop
+or a reorder; the uid never does.
+
 #### Duplicates are established by data, never by eye
 
 Two pins may be raised as a possible duplicate only when the data says so:
@@ -207,9 +226,9 @@ issues list.
 
 #### Field-report voice, enforced
 
-The report is written **by** the field engineer, describing the site. Two things
+The report is written **by** the field engineer, describing the site. Three things
 are banned from descriptions, and `build_master.py` fails the build and names the
-offending item if either appears:
+offending item if any appears:
 
 **1. Narrating the evidence.** "The photograph shows", "visible in the frame",
 "not determinable from this photograph", "as seen in the image". These describe
@@ -238,10 +257,10 @@ requirement."* Field result 2026-09-23: a worker wrote "the pin note ..." into
 17 of 38 descriptions and the main thread rewrote them all before delivery; the
 guard now rejects these forms (the note *says, states, requests, records,
 flags, asks, calls, notes, reports, identifies*, and the same for "the pin",
-and "the photo is / the image is"). The one allowed form is the thin-pin
+and "the photo is / the image is"). The allowed form is the thin-pin
 sentence "The field note reads only 'Up', with no accompanying photograph."
 
-Editor's Notes are internal, are deleted before issuing, and are exempt from both.
+Editor's Notes are internal, are deleted before issuing, and are exempt from all three.
 
 **The verbatim pin note is never rendered**, for the same third-person reason. It
 stays on the record as `field_note` and appears in the review spreadsheet.
@@ -256,6 +275,9 @@ Use the `punch-history` skill's tools. **Two steps, always:**
    are already scheduled to be replaced by short snippets; `get_punch_item` is
    the contract for exact wording. Misquoting an engineer's defect wording is not
    a defect the reviewer will catch.
+
+Pass `upload_photos=False` on both: only the wording is needed here, and the
+default makes photo links nobody opens.
 
 Cap `limit` at 25 yourself — the server does not clamp it, and a large limit
 returns tens of thousands of characters.
@@ -278,7 +300,9 @@ nothing.** On `punch_stats` / `list_punch` / `export_punch_report` the filter
 browses the label space directly and has no text intersection to lose, so it is
 reliable there.
 
-**Verify the tool is reachable before starting, and say so loudly if it is not.**
+**Verify the tool is reachable before starting (one `punch_stats` call), and say
+so loudly if it is not:** in `PROCESS-LOG.md` "Precedent pass" and the final
+message, or, from a worker, under Deviations. Then draft on without it.
 A silently-degraded precedent pass produces a finished-looking report whose
 wording was never checked, with the caveat buried where nobody reads it.
 
