@@ -97,7 +97,7 @@ fi
 tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/task_report.XXXXXX")"
 trap 'rm -rf "$tmpdir"' EXIT
 part="$tmpdir/report.pdf"
-code=$(curl -sS -L -o "$part" -w '%{http_code}' "$url" 2>"$tmpdir/err" || true)
+code=$(curl -sS -L --connect-timeout 20 --max-time 150 -o "$part" -w '%{http_code}' "$url" 2>"$tmpdir/err" || true)
 if [ "$code" != "200" ]; then
     why="HTTP ${code:-none}"
     body=$(head -c 400 "$part" 2>/dev/null | tr -s '\r\n\t ' ' ' | head -c 200)

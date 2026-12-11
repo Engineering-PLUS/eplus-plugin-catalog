@@ -36,6 +36,8 @@ from collections import Counter
 
 START, END = "<!-- run-record:start -->", "<!-- run-record:end -->"
 DQ_START, DQ_END = "<!-- data-quality:start -->", "<!-- data-quality:end -->"
+# a copy somebody edited, set aside by review_sheet.py: never this run's output
+EDITED_RE = re.compile(r"-edited-\d{8}_\d{6}(?:-\d+)?\.(?:docx|xlsx)$", re.I)
 VERSIONED = ("gen_report.js", "verify_report.py", "build_master.py", "consolidate.py",
              "extract_sheet_clips.py", "adapt_mcp_pull.py", "run_pipeline.sh")
 
@@ -72,6 +74,9 @@ def fill_placeholders(text, facts):
     placeholders (scope decision, limitations, lessons) are left for a person.
     Field result 2026-09-14: a delivered package still read "CTX2 v0.1" on the
     issues list and "<Project>" in the README after a v0.3 render.
+
+    The version, the report's file name and the counts change with every
+    revision, so those are rewritten on every run, not only the first time.
     """
     out = text
     if facts.get("project"):
@@ -79,9 +84,12 @@ def fill_placeholders(text, facts):
     if facts.get("building"):
         out = out.replace("<Building / area>", facts["building"])
     if facts.get("version"):
-        out = re.sub(r"^(#.*?\bv)0\.1\b", lambda m: m.group(1) + facts["version"], out, flags=re.M)
+        out = re.sub(r"\A(# (?:Open questions for the reviewer|Process log|Lessons learned), .*\bv)\d+(?:\.\d+)+(?=\s*$)",
+                     lambda m: m.group(1) + facts["version"], out, flags=re.M)
     if facts.get("output"):
         out = out.replace("<report>-DRAFT-v0.1.docx", facts["output"])
+        out = re.sub(r"^(\| `)[^`]+-DRAFT-v[\d.]+\.docx(?=` \| \*\*The draft)", lambda m: m.group(1) + facts["output"], out, flags=re.M)
+        out = re.sub(r"^\S+-DRAFT-v[\d.]+\.docx(?= +the draft$)", lambda m: facts["output"], out, flags=re.M)
     if facts.get("review"):
         out = out.replace("<report>-Review.xlsx", facts["review"])
     if facts.get("task_report"):
@@ -89,10 +97,21 @@ def fill_placeholders(text, facts):
     if facts.get("pull"):
         out = out.replace("<pull folder>/", facts["pull"].rstrip("/") + "/")
     if facts.get("dates"):
-        out = out.replace("<date>", facts["dates"])
+        # "### Round 1, <date>" is the day a review came back, not the walk
+        out = re.sub(r"^(?!### Round ).*<date>.*$", lambda m: m.group(0).replace("<date>", facts["dates"]), out, flags=re.M)
     if facts.get("counts"):
         out = out.replace("<N> items, <N> pages, <N> photos", facts["counts"])
+        out = re.sub(r"(?<=\*\*The draft\.\*\* )\d+ items, \d+ photos", facts["counts"], out)
     return out
+
+
+def scope_rules(triage):
+    """The scope rules of the last data pass, from what consolidate.py wrote in triage.json,
+    under the names run_pipeline.sh takes them by."""
+    r = triage.get("rules") or {}
+    out = {"SCOPE": r.get("only"), "TITLE": r.get("title"), "CREATED_AFTER": r.get("created_after"),
+           "DROP_PHRASES": "; ".join(r.get("drop_phrases") or [])}
+    return {k: v for k, v in out.items() if v}
 
 
 def task_report_route(task_report, rec):
@@ -127,7 +146,7 @@ def main():
     triage = load(os.path.join(data, "triage.json"), {})
     master = load(os.path.join(build, "master_report_items.json"), [])
     cfg = load(os.path.join(build, "report.config.json"), {})
-    clips = load(os.path.join(build, "sheet_clip_dims_jpg.json"), {})
+    clips = {k: v for k, v in load(os.path.join(build, "sheet_clip_dims_jpg.json"), {}).items() if not k.startswith("withheld:")}
     sim = load(os.path.join(build, "sheet_clip_similarity.json"), {})
     pull = args.pull or prev.get("inputs", {}).get("pull")
     task_report = args.task_report or prev.get("inputs", {}).get("task_report")
@@ -153,14 +172,20 @@ def main():
     with_editor_note = [m.get("plangrid_ref") for m in master if m.get("editor_note")]
     scope = {k: os.environ.get(k) for k in ("SCOPE", "TITLE", "CREATED_AFTER", "DROP_PHRASES", "KEEP_DELETED")
              if os.environ.get(k)}
-    if not scope and prev.get("scope_rules"):
+    if triage.get("rules"):
+        # what the last data pass really filtered on; a re-render has no scope variables,
+        # and a re-run without any is a report on the whole pull
+        scope = dict(scope_rules(triage), **({"KEEP_DELETED": scope["KEEP_DELETED"]} if "KEEP_DELETED" in scope else {}))
+    elif not scope and prev.get("scope_rules"):
         scope = prev["scope_rules"]
     output = os.path.join(build, cfg.get("output_filename", "")) if cfg.get("output_filename") else None
     docx = [f for f in glob.glob(os.path.join(build, "*.docx"))
-            if not os.path.basename(f).startswith("~$") and not f.lower().endswith("-cover.docx")]
+            if not os.path.basename(f).startswith("~$") and not f.lower().endswith("-cover.docx") and not EDITED_RE.search(f)]
     newest = max(docx, key=os.path.getmtime) if docx else output
     cover_file = re.sub(r"\.docx$", "-Cover.docx", newest, flags=re.I) if newest else None
     cover_file = os.path.basename(cover_file) if cover_file and os.path.isfile(cover_file) else None
+    # what the report shows, not what the pull holds: deleted and dropped pins stay in items.json
+    shown = (len(master), sum(len(m.get("photo_paths") or []) for m in master)) if master else (len(items), photos)
     verified_ok = "all checks passed" in verify
 
     rec = {
@@ -177,8 +202,8 @@ def main():
             "no_photos": no_content, "valid_sheet": len(valid_sheet), "photos": photos,
             # clip dims are keyed by file name (item_<N>.jpg); accept bare numbers too
             "sheet_clips": len(clips),
-            "clip_missing": [i["number"] for i in items
-                             if str(i["number"]) not in {re.sub(r"^item_(\d+)\.jpe?g$", r"\1", str(k)) for k in clips}],
+            "clip_missing": [n for n in dict.fromkeys(i["number"] for i in items)
+                             if str(n) not in {re.sub(r"^item_(\d+)\.jpe?g$", r"\1", str(k)) for k in clips}],
             "with_room": len(with_room), "photographers": dict(photographers), "photo_dates": dates,
             "pin_dates": sorted({str(i.get("created_at") or "")[:10] for i in items if i.get("created_at")}),
             # consolidate keeps every deleted pin since 0.9.0; build master applies
@@ -186,7 +211,8 @@ def main():
             "deleted_retained": [int(str(m.get("plangrid_ref", "")).lstrip("#") or 0)
                                  for m in master if m.get("deleted_in_plangrid")],
             "deleted_dropped": [i["number"] for i in items if i.get("deleted_in_plangrid")
-                                and f"#{i['number']}" not in {m.get("plangrid_ref") for m in master}],
+                                and not any(m["uid"] == i.get("uid") if m.get("uid") else m.get("plangrid_ref") == f"#{i['number']}"
+                                            for m in master)],
             "in_report": len(master),
         },
         "drafting": {"origins": dict(origins), "confidence": dict(confidence),
@@ -268,7 +294,8 @@ def main():
     # run so the paperwork never carries the template's name or version.
     out_name = rec["output"]["file"] or ""
     ver_m = re.search(r"-DRAFT-v(\d+(?:\.\d+)*)", out_name, flags=re.I)
-    xlsx = [f for f in glob.glob(os.path.join(build, "*.xlsx")) if not os.path.basename(f).startswith("~$")]
+    xlsx = [f for f in glob.glob(os.path.join(build, "*.xlsx"))
+            if not os.path.basename(f).startswith("~$") and not EDITED_RE.search(f)]
     # A template hint ("<PlanGrid project name, internal; ...>") is not a value.
     # Field result 2026-09-23: the data-only run before prefill_config.py filled
     # the ISSUES-LIST heading with that hint, and the placeholder was consumed.
@@ -285,7 +312,7 @@ def main():
         "task_report": os.path.basename(task_report) if task_report else None,
         "pull": os.path.basename(os.path.normpath(pull)) if pull else None,
         "dates": " and ".join(c["pin_dates"]) if c["pin_dates"] else None,
-        "counts": f"{c['items']} items, {c['photos']} photos" if c["items"] else None,
+        "counts": f"{shown[0]} items, {shown[1]} photos" if c["items"] else None,
     }
     for name in ("ISSUES-LIST.md", "LESSONS-LEARNED.md", "PROCESS-LOG.md", "CLAUDE.md",
                  os.path.join("..", "README.md")):
@@ -312,7 +339,7 @@ def main():
     if os.path.isfile(claude):
         with open(claude, encoding="utf-8") as f:
             text = f.read()
-        cur = (f"**Current output:** `{rec['output']['file']}`, {c['items']} items, {c['photos']} photos, "
+        cur = (f"**Current output:** `{rec['output']['file']}`, {shown[0]} items, {shown[1]} photos, "
                f"{c['sheet_clips']} sheet clips (page count is Word's; open the file). "
                f"Draft for internal review, not issued.")
         # The line and any wrapped continuation up to the next blank line, so a

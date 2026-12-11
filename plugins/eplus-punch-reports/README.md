@@ -10,16 +10,17 @@ wording defensible.
 /punch-report [project folder or PlanGrid project]
 ```
 
-**Build first, ask last (0.9.0).** Users start a report and walk away, so the
+**Build, deliver, then ask (0.9.20).** Users start a report and walk away, so the
 run never stops for a question, a confirmation or the folder picker before the
-draft exists. `scripts/locate_inputs.py` finds the connected project folder, the
-pull, any Task Report PDF and the next version on its own; with no folder
+draft exists and is delivered. `scripts/locate_inputs.py` finds the connected project folder, the
+pull, any Task Report PDF and the reports already there on its own; with no folder
 connected the report is built and delivered into the session outputs folder.
 Every decision the old intake round asked about has a default (deleted pins
 left out, issuance date TBD, one flat list with pin dates, every item drafted
 and the inferred ones flagged). Cover facts come only from the client profile,
 PlanGrid (the project name `CLIENT - BUILDING - EP no` gives the client, building
-and EP number; the Task Report header gives the address; `scripts/prefill_config.py`)
+and EP number; its project record, or else the Task Report header, gives the
+address; `scripts/prefill_config.py`)
 and the user's own words, never from memory, and whatever no record states renders
 on the cover as a red `[MISSING: ...]` marker.
 
@@ -33,12 +34,26 @@ Location and Date Recorded and no sheet-clip column, as does a blank fill-in rep
 the draft still needs, each gap with the one command that supplies it; the
 final message carries that list and asks its questions only then.
 
-**One delivery per run, after the questions (0.9.9).** The draft, its finish
-list and the questions are shown from the session's working folder; the
-answers are applied in one `update_report.py` call; then `package.py` delivers
-to the project folder once. Nothing reaches the project folder before that.
-Field result 2026-10-06: a run delivered v0.1, then v0.2 for the cover answers
-minutes later, and the user's folder held two versions and two broken zips.
+**The files first, then the questions (0.9.20).** The finished draft goes to the
+project folder and is shown; only then come the finish list and one question round.
+The answers go into that same version (`update_report.py --deliver --fill-in`), so one
+run leaves one version, as since 0.9.9 (field result 2026-10-06: v0.1, then v0.2 for the
+cover answers minutes later). A copy somebody changed or opened in the meantime is
+never replaced: the answers then make the next version. When a delivery finds that
+somebody edited the earlier file in Word, or has it open, Claude asks them to save it and
+then puts their edits into the version it has just delivered (0.9.21). `data/deliveries.json` holds the
+name and the checksums of every delivery; that is how the scripts know their own files.
+
+**The walk date is in the file name (0.9.20).**
+`<Project>-Punch-Report-2026-12-09-DRAFT-v0.1.docx`, `<first>-to-<last>` for a walk of
+several days, no date when no record states one. Two walks in one folder have two names
+and their own versions. A walk date given later renames the report; a report that
+0.9.19 or earlier delivered without a date keeps its name.
+
+**iPhone photos work (0.9.20).** `.heic` and `.heif` photos of a notes report are turned
+into JPG (`scripts/heic_to_jpg.py`, the `pillow-heif` package), upright and in the right
+colours; a file that is cut short is left out and named, never shown half green. If that package does not
+install, the report is built without them and names them.
 
 **What the request says is a record too (0.9.10).** Facts in the user's own
 words are applied right after the prefill and never asked again: a bare company
@@ -47,7 +62,7 @@ the inspector, "Date TBD" leaves the issuance date TBD. Memory is neither read
 nor written during a run; a fact worth keeping goes into `client-profile.json`.
 After every render the pipeline also prints **PAPERWORK TO WRITE** (the
 CLAUDE.md scope section, the PROCESS-LOG scope and precedent sections and the
-rest that still read as the template), so it is written before the questions
+rest that still read as the template), so it is written before the delivery
 and `package.py` never has to refuse the delivery. A knowledge-hub call that
 fails with "Invalid request parameters" across the board is the client
 reconnecting; the precedent step waits and retries once.
@@ -157,10 +172,10 @@ _pipeline/
   handoff/HANDOFF.md     entry point for the next run
 ```
 
-Four deliverables come out, not one: the draft body (page 1 left blank for the
-coversheet), the cover as its own Word file when one is generated, the issues
-list, and the handoff. The issues list is where the reviewer's attention gets
-directed. **The cover is EPLUS's own coversheet** (`skills/punch-report/covers/`:
+Three files reach the folder: the draft body (page 1 left blank for the
+coversheet), the cover as its own Word file when one is generated, and the
+package, which holds the issues list, the handoff and the review sheet. The
+issues list is where the reviewer's attention gets directed. **The cover is EPLUS's own coversheet** (`skills/punch-report/covers/`:
 `stack.docx` with the STACK logo, `default.docx` without a client logo), set in
 Arial; `scripts/fill_cover.py` fills only its text fields from
 `report.config.json`, so the artwork and logos are the designer's Word file. The
@@ -257,3 +272,19 @@ Workers never edit the scripts during a run. A needed code change comes back
 to the main thread as an open question, is recorded in the workspace's
 `LESSONS-LEARNED.md`, and is filed with `report_issue` so it lands here, not
 in a `_v2` copy inside one session's workspace.
+
+## Tests for developers
+
+`scripts/smoke_test.sh` runs at the start of every user's report, so keep it short.
+The checks for lost work (reviewers' edits, earlier versions, photos, pins) live in
+`tests/` and are not copied into a workspace:
+
+```bash
+cd skills/punch-report/scripts
+bash ../../../tests/regression_data.sh
+bash ../../../tests/regression_delivery.sh
+```
+
+Run them on Python 3.10, the version in the desktop app's sandbox: a newer Python
+accepts code that fails there. They need node with `docx`, PyMuPDF, Pillow, openpyxl
+and python-docx.

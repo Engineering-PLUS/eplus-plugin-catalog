@@ -1,6 +1,6 @@
 {
   "name": "eplus-punch-reports",
-  "version": "0.9.17",
+  "version": "0.9.21",
   "description": "Draft punch reports end to end from a PlanGrid pull, and search four years of EPLUS punch walks for precedent, recurring deficiencies, and the evidence photos behind them.",
   "keywords": [
     "mcp",
@@ -11,8 +11,5 @@
     "docx",
     "workflow"
   ],
-  "author": {
-    "name": "Victor Ortega",
-    "email": "victor.ortega@eplusadvisors.com"
-  }
+  "author": {"name": "Engineering Plus"}
 }

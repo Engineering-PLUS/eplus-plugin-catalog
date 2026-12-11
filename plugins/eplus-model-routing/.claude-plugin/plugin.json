@@ -1,7 +1,7 @@
 {
   "name": "eplus-model-routing",
-  "version": "0.1.7",
-  "description": "Cost control for the EPLUS Claude desktop fleet: records the session model at SessionStart, injects the routing rule on each prompt only when the session runs on Opus or Fable, and ships sonnet-standard and haiku-fast workers to delegate to. Expensive spawns need an explicit click.",
+  "version": "0.1.10",
+  "description": "Cost control for the EPLUS Claude desktop fleet: detects when a session runs on Opus or Fable and injects the routing rule on its prompts, and ships sonnet-standard and haiku-fast workers to delegate to. No worker runs on Opus or Fable without an explicit click.",
   "keywords": [
     "cost",
     "routing",
@@ -9,8 +9,5 @@
     "sonnet",
     "haiku"
   ],
-  "author": {
-    "name": "Victor Ortega",
-    "email": "victor.ortega@eplusadvisors.com"
-  }
+  "author": {"name": "Engineering Plus"}
 }
