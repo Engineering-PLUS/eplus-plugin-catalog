@@ -33,7 +33,10 @@ worker's patch:**
 - **Visit sections** come from `report.config.json`: `"visit_sections":
   "by_date"` puts a Heading 1 titled "Site Visit N, MM/DD/YYYY" at the top of
   the first item of each pin date, or `"visit_breaks": [{"before": <PlanGrid
-  number>, "title": "..."}, ...]` names them explicitly. The heading is
+  number>, "title": "..."}, ...]` names them explicitly. Visits are numbered in date
+  order. When the items of one date do not stand together (a reviewer's order), no
+  date headings are printed and the finish list says so; a break whose item was
+  dropped moves to the next item, with a WARNING. The heading is
   Heading 1 without item numbering, so the TOC lists it and Word's Update
   Table keeps it; it carries that item's page break. A `before` that names no
   item fails the render. Without either key the report is a flat list and

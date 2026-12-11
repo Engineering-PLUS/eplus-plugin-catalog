@@ -10,8 +10,8 @@ Draft punch report for the <date> site walk, plus the pipeline that generates it
 | the same name with `-Cover.docx` | The cover, when the report has one of its own; page 1 of the draft is blank for it. |
 | `<report>-Review.xlsx` | Bulk-edit sheet, in `_pipeline/build/`. Edit the yellow columns, re-import, re-render. |
 
-The report is a **draft for internal review**, not for issuance. Each item carries
-a red `EDITOR'S NOTE` box marked *delete before issuing*.
+The report is a **draft for internal review**, not for issuance. Items that
+need a check carry a red `EDITOR'S NOTE` box marked *delete before issuing*.
 
 **The Word file is the file of record.** Issue the report by exporting from Word
 when your markup is done; Word recalculates the page-number fields on export.

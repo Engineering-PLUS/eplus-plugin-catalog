@@ -53,7 +53,9 @@ def main():
     result = pymupdf.open()
     result.insert_pdf(cover, from_page=0, to_page=0)
     start = 0 if args.keep_body_page_1 else 1
-    if start and (body[0].get_text().strip() or body[0].get_images()):
+    # get_image_info: the pictures drawn on the page. get_images also lists those LibreOffice
+    # only shares with it, so a body from export_pdf.py never counted as blank.
+    if start and (body[0].get_text().strip() or body[0].get_image_info()):
         sys.exit(f"ERROR: page 1 of {args.body} is not blank, so the cover would replace real content. If the report was "
                  "built with cover_mode none, or already has its cover, add --keep-body-page-1. Nothing was written.")
     if start < body.page_count:

@@ -43,6 +43,70 @@ except Exception:  # pragma: no cover
                     r"\bin the frame", r"\bfield engineer"]
 
 
+def visits_by_date(master):
+    """(the section titles visit_sections "by_date" prints, [[date, first item, last item], ...] when the
+    items of one date do not stand together, so that there are none). gen_report.js has the same rule."""
+    runs = []
+    for m in master:
+        d = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", str(m.get("date_recorded") or "").strip())
+        day = (d[3], d[1].zfill(2), d[2].zfill(2)) if d else None
+        if day and (not runs or runs[-1][0] != day):
+            runs.append([day, m["plangrid_ref"], m["plangrid_ref"]])
+        elif runs:                                    # no date: it stays in the section it stands in
+            runs[-1][2] = m["plangrid_ref"]
+    days = sorted({day for day, _, _ in runs})
+    if len(runs) > len(days):
+        return [], [[f"{m}/{d}/{y}", a, b] for (y, m, d), a, b in runs]
+    return [f"Site Visit {days.index(day) + 1}, {day[1]}/{day[2]}/{day[0]}" for day, _, _ in runs] if len(days) > 1 else [], []
+
+
+def visits_by_breaks(breaks, master, items):
+    """(the section titles an explicit "visit_breaks" prints, what the user has to check about them).
+    gen_report.js starts the sections by the same rule: a break whose item left the report goes to the
+    next one in number order, and is left out when the section after it starts there already."""
+    def ref(m):
+        return str(m.get("plangrid_ref") or "").lstrip("#")
+
+    def number(m):
+        return int(ref(m)) if ref(m).isdigit() else None
+    every, titles, starts, notes = [], [], {}, []
+    for i, b in enumerate(breaks):
+        before = str(b.get("before")).replace("#", "", 1)
+        at = next((k for k, m in enumerate(master) if before in (ref(m), m.get("uid"))), None)
+        n = number(master[at]) if at is not None else next(
+            (t["number"] for t in items if before in (str(t.get("number")), t.get("uid"))), None)
+        every.append([b.get("title") or f"Site Visit {i + 1}", before, at, n])
+    for title, before, at, n in every:
+        if at is None and n is not None:
+            later = sorted((number(m), k) for k, m in enumerate(master) if (number(m) or -1) >= n)
+            if not later or any(o[2] == later[0][1] or (o[3] or -1) > n and o[3] <= later[0][0] for o in every):
+                notes.append(f"'{title}' starts at #{n}, which is not in the report any more, and no other item belongs to it, so the "
+                             "heading is left out")
+                continue
+            at = later[0][1]
+            notes.append(f"'{title}' started at #{n}, which is not in the report any more; it starts at the next item, "
+                         f"#{later[0][0]}. Check that this one is of that visit")
+        titles.append(title)
+        starts.setdefault(at, title)                  # a break that names no item at all: the render refuses it
+    numbers = [number(m) for m in master if number(m) is not None]
+    under, unsure, wrong = None, False, {}
+    for k, m in enumerate(master):
+        under = starts.get(k, under)
+        dates = {(y, a.zfill(2), d.zfill(2)) for a, d, y in re.findall(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", under or "")}
+        own = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", str(m.get("date_recorded") or "").strip())
+        if len(dates) == 1 and own:
+            if (own[3], own[1].zfill(2), own[2].zfill(2)) not in dates:
+                wrong.setdefault(under, []).append(f"{m['plangrid_ref']} of {own[0]}")
+        elif number(m) is not None:
+            unsure = True                             # nothing but the reader says which visit it is of
+    if numbers != sorted(numbers) and (wrong or unsure):
+        notes.append("the items were put in another order, and a heading in visit_breaks is tied to one item, so items can stand "
+                     "under another visit's heading now. Check that each item stands under its own visit")
+    notes += [f"under '{title}' stand item(s) recorded on another date: " + ", ".join(refs[:12]) + (", ..." if len(refs) > 12 else "")
+              for title, refs in wrong.items()]
+    return titles, notes
+
+
 USAGE = ("usage: verify_report.py <report.docx> [master_report_items.json]\n"
          "\n"
          "Checks the rendered .docx by reading its OOXML directly. No LibreOffice\n"
@@ -84,19 +148,16 @@ def main():
 
     # Visit sections, derived exactly as gen_report.js derives them, so the
     # expected TOC entry count includes them.
-    visit_titles = []
+    visit_titles, visit_notes = [], []
     if isinstance(cfg.get("visit_breaks"), list) and cfg["visit_breaks"]:
-        visit_titles = [b.get("title") or f"Site Visit {i + 1}" for i, b in enumerate(cfg["visit_breaks"])]
+        try:
+            with open(os.path.join(os.path.dirname(master_path) or ".", "..", "data", "items.json"), encoding="utf-8") as fh:
+                items = json.load(fh)
+        except (OSError, ValueError):
+            items = []
+        visit_titles, visit_notes = visits_by_breaks(cfg["visit_breaks"], master, items)
     elif cfg.get("visit_sections") == "by_date":
-        last, n = object(), 0
-        for m in master:
-            d = m.get("date_recorded") or None
-            if d != last:
-                n += 1
-                visit_titles.append(f"Site Visit {n}, {d or 'date not recorded'}")
-                last = d
-        if len(visit_titles) < 2:
-            visit_titles = []
+        visit_titles = visits_by_date(master)[0]
     n_visits = len(visit_titles)
 
     pagerefs = re.findall(r"PAGEREF\s+(\w+)", doc)
@@ -357,6 +418,8 @@ def main():
         print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + ("" if ok else f"  <- {detail}"))
         failed += not ok
 
+    for note in visit_notes:
+        print(f"WARNING: visit headings: {note} (visit_breaks in build/report.config.json)")
     print(f"\n  embedded media: {len(media)}  |  file size: {os.path.getsize(path)/1e6:.1f} MB")
     print("\n  NOTE: page numbers are Word fields. They are blank or stale until Word")
     print("  updates them, which it does on open and on PDF export. Ctrl+A then F9 forces it.")

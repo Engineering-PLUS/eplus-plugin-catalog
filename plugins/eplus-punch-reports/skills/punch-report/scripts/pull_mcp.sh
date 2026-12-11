@@ -10,9 +10,9 @@
 # ../plangrid_mcp, beside _pipeline/). The sha check proves the file on disk
 # is the server's file: no model ever types this JSON. Exits nonzero on a
 # failed fetch (404 = packet expired, call the tool again), a sha mismatch,
-# or invalid JSON. Always prints one line per file. A failed fetch leaves an
-# earlier good copy of the file in place, and a server that stops answering is
-# given up on after 75 s, before the shell tool kills the command.
+# or invalid JSON. Always prints one line per file. A file that fails any of
+# these leaves an earlier good copy in place, and a server that stops answering
+# is given up on after 75 s, before the shell tool kills the command.
 set -u
 dest="../plangrid_mcp"
 args=()
@@ -41,6 +41,11 @@ mkdir -p "$dest"
 err="$(mktemp "${TMPDIR:-/tmp}/pull_mcp.XXXXXX" 2>/dev/null || echo "$dest/.pull_mcp.$$.err")"
 trap 'rm -f "$err"' EXIT
 rc=0
+# The packet just fetched is no good: remove it, never the one fetched earlier.
+drop_part() {
+    [ -f "$out" ] && echo "   the $name fetched earlier is still in place, unchanged"
+    rm -f "$out.part"; rc=1
+}
 for spec in "${args[@]}"; do
     url="${spec%%#*}"
     sha=""
@@ -59,27 +64,28 @@ for spec in "${args[@]}"; do
     if [ "$code" != "200" ] || [ -z "$got_all" ]; then
         echo "$name: FETCH FAILED (HTTP ${code:-none}; $(head -c 120 "$err" 2>/dev/null))"
         [ "$code" = "404" ] && echo "   the packet expired or the url is wrong: call the MCP tool again for a fresh one"
-        [ -f "$out" ] && echo "   the $name fetched earlier is still in place, unchanged"
-        rm -f "$out.part"; rc=1; continue
+        drop_part; continue
     fi
-    mv -f "$out.part" "$out"
     if [ -n "$sha" ]; then
-        got=$("$PY" -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$out")
+        got=$("$PY" -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$out.part")
         if [ "$got" != "$sha" ]; then
-            echo "$name: SHA256 MISMATCH (expected $sha, got $got); file removed"
-            rm -f "$out"; rc=1; continue
+            echo "$name: SHA256 MISMATCH (expected $sha, got $got); not used"
+            drop_part; continue
         fi
         shanote="sha ok"
     else
         shanote="sha not checked"
     fi
-    summary=$("$PY" - "$out" <<'PYEOF'
-import json, sys
+    summary=$("$PY" - "$out.part" <<'PYEOF'
+import json, os, sys
 p = sys.argv[1]
 try:
     d = json.load(open(p, encoding="utf-8"))
 except Exception as e:
     print(f"INVALID JSON: {e}"); sys.exit(1)
+kind = os.path.basename(p).split(".")[0]
+if kind in ("tasks", "sheets") and isinstance(d, dict) and kind not in d:   # an error message sent with status 200
+    print(f"NOT A PACKET: no \"{kind}\" in it, it starts {json.dumps(d)[:120]}"); sys.exit(1)
 if isinstance(d, dict) and "tasks" in d:
     tasks = d["tasks"]
     cov = d.get("coverage") or {}
@@ -105,7 +111,8 @@ elif isinstance(d, dict) and "photos" in d:
 else:
     print("json ok")
 PYEOF
-) || { echo "$name: $summary"; rm -f "$out"; rc=1; continue; }
+) || { echo "$name: $summary"; drop_part; continue; }
+    mv -f "$out.part" "$out"
     echo "$name: $summary, $(wc -c < "$out" | tr -d ' ') bytes, $shanote -> $out"
 done
 exit $rc

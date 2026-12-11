@@ -180,7 +180,9 @@ def main():
     items, missing_photos = [], []
     dropped_deleted, dropped_title, dropped_date, dropped_phrase, near_miss = [], [], [], [], []
     kept_deleted = []
-    for t in sorted(tasks, key=lambda z: z.get("number", 0)):
+    # ties (two tasks, one number) always fall the same way, whatever order a pull lists
+    # them in: the review sheet calls them "#7" and "#7 (2)" by this order
+    for t in sorted(tasks, key=lambda z: (z.get("number", 0), str(z.get("created_at") or ""), str(z["uid"]))):
         num = t.get("number")
         if keep is not None and num not in keep:
             continue
@@ -259,6 +261,7 @@ def main():
     # both lose an item quietly if nobody says so.
     not_in_pull = sorted(keep - {t.get("number") for t in tasks}) if keep else []
     shared = sorted(n for n, c in Counter(i["number"] for i in items).items() if c > 1)
+    live = Counter(i["number"] for i in items if not i["deleted_in_plangrid"])
     if tasks and not items:
         sys.exit(f"ERROR: the scope rules leave no items (the pull holds {len(tasks)} tasks, numbers "
                  f"{min(t.get('number') or 0 for t in tasks)} to {max(t.get('number') or 0 for t in tasks)}). "
@@ -333,6 +336,8 @@ def main():
     if shared:
         print(f"SHARED NUMBERS   : {shared} each belong to more than one PlanGrid task. Draft one entry per task, "
               "each with its \"uid\" from items.json")
+        if any(live[n] < 2 for n in shared):
+            print(f"   of these, {[n for n in shared if live[n] < 2]} count a task PlanGrid deleted, which the report leaves out unless deleted_pins is keep")
     if near_miss:
         print("NEAR-MISS (kept; name them in the finish list, do not stop to ask):")
         for num, desc in near_miss:

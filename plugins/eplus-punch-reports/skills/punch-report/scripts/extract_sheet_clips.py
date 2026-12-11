@@ -53,8 +53,10 @@ THE THREE TRAPS, and how this version handles them:
 
 6. More than one Task Report. An export covers its own window, so a multi-visit
    report gets its clips from two or three PDFs, one run each. An item this PDF
-   does not mention keeps the clip an earlier run cut; an item it does mention
-   gets this PDF's clip or none, and a clip file no longer in use is deleted.
+   does not mention keeps the clip an earlier run cut (listed as
+   "kept_from_earlier", because that PDF may have been the wrong one); an item
+   it does mention gets this PDF's clip or none, and a clip file no longer in
+   use is deleted.
 
 Usage:
     bash scripts/install_deps.sh
@@ -230,6 +232,8 @@ def main():
     try:
         items = json.load(open(args.items_from, encoding="utf-8"))
         counts = Counter(i["number"] for i in items)
+        # an export lists live tasks: one heading for a number that a deleted task also has is the live one's
+        live = Counter(i["number"] for i in items if not i.get("deleted_in_plangrid"))
         targets = list(counts)
         earlier = {}
         if os.path.isfile(args.dims_out):
@@ -263,15 +267,16 @@ def main():
 
         for n in targets:
             idxs = by_num.get(n)
+            shared = (live[n] or counts[n]) > 1
             if not idxs:
                 name = f"item_{n}.jpg"
-                if name in earlier and os.path.isfile(os.path.join(args.out_dir, name)):
+                if not shared and name in earlier and os.path.isfile(os.path.join(args.out_dir, name)):
                     dims[name] = earlier[name]
                     kept.append(n)
                 else:
                     missing.append(n)
                 continue
-            if len(idxs) > 1 or counts[n] > 1:
+            if len(idxs) > 1 or shared:
                 # two PlanGrid tasks share this number: never guess which
                 # drawing is whose. The item has NO clip, so it goes through
                 # the same path as a missing clip (listed, checked by hand)
@@ -372,7 +377,12 @@ def main():
         print("  (Pillow missing; clip similarity not computed)")
     sim_path = os.path.join(os.path.dirname(os.path.abspath(args.dims_out)), "sheet_clip_similarity.json")
     json.dump({"near_identical": near, "byte_identical": duplicates, "same_spot": same_spot,
-               "kept_from_earlier": kept,
+               # item numbers whose drawing is not from task_report but from one read before it
+               # (finish_list.py names them; run_record.py copies this file into run.json)
+               "kept_from_earlier": sorted(kept), "task_report": os.path.basename(args.pdf),
+               # every item number the PDF has a page for, with a drawing or without one: finish_list.py
+               # tells a Task Report of other pins from one whose tasks are not placed on a sheet
+               "headings": sorted(set(by_num) | set(unresolved_candidates)),
                "collisions": collisions, "unresolved_headings": unresolved_candidates,
                "threshold": args.near_threshold,
                "meaning": "near_identical pairs are pins at nearly the same spot on the same sheet; "

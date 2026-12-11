@@ -258,3 +258,19 @@ Workers never edit the scripts during a run. A needed code change comes back
 to the main thread as an open question, is recorded in the workspace's
 `LESSONS-LEARNED.md`, and is filed with `report_issue` so it lands here, not
 in a `_v2` copy inside one session's workspace.
+
+## Tests for developers
+
+`scripts/smoke_test.sh` runs at the start of every user's report, so keep it short.
+The checks for lost work (reviewers' edits, earlier versions, photos, pins) live in
+`tests/` and are not copied into a workspace:
+
+```bash
+cd skills/punch-report/scripts
+bash ../../../tests/regression_data.sh
+bash ../../../tests/regression_delivery.sh
+```
+
+Run them on Python 3.10, the version in the desktop app's sandbox: a newer Python
+accepts code that fails there. They need node with `docx`, PyMuPDF, Pillow, openpyxl
+and python-docx.

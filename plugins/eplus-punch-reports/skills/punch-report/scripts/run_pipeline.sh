@@ -61,6 +61,11 @@ clips_present() {
         "$BUILD/sheet_clip_dims_jpg.json" 2>/dev/null
 }
 
+cut_clips() {
+    "$PY" scripts/extract_sheet_clips.py "$TASK_REPORT" "$BUILD/sheet_clips_jpg" \
+        --items-from data/items.json --dims-out "$BUILD/sheet_clip_dims_jpg.json"
+}
+
 if [ -n "${RENDER_ONLY:-}" ]; then
     echo "==> render only (RENDER_ONLY=1): skipping consolidate, photos and sheet clips"
     [ -f data/items.json ] || { echo "ERROR: data/items.json missing; run the full pipeline first." >&2; exit 1; }
@@ -76,8 +81,15 @@ if [ -n "${RENDER_ONLY:-}" ]; then
     # while the items are drafted) is cut here, so the first render has the clips.
     if ! clips_present && [ -n "${TASK_REPORT:-}" ] && [ -f "$TASK_REPORT" ]; then
         echo "==> sheet clips: $TASK_REPORT arrived after the data steps; cutting them now"
-        "$PY" scripts/extract_sheet_clips.py "$TASK_REPORT" "$BUILD/sheet_clips_jpg" \
-            --items-from data/items.json --dims-out "$BUILD/sheet_clip_dims_jpg.json"
+        said=$(cut_clips 2>&1) && failed="" || failed=1
+        echo "$said"
+        if [ -n "$failed" ] && clips_present; then
+            echo "WARNING: not every drawing could be cut from $(basename "$TASK_REPORT"): $(tail -n 1 <<< "$said")"
+        elif [ -n "$failed" ]; then
+            # A damaged file must not hold up every later change; off the record, the finish list asks for another one.
+            echo "WARNING: no drawing could be cut from $(basename "$TASK_REPORT") (damaged or only partly downloaded?); the report is rendered without drawings"
+            TASK_REPORT=""
+        fi
     fi
 else
 
@@ -149,11 +161,16 @@ echo "==> 2/5 normalise photos"
 # --- 3. sheet clips --------------------------------------------------------
 echo "==> 3/5 sheet clips"
 if [ -n "${TASK_REPORT:-}" ] && [ -f "$TASK_REPORT" ]; then
-    "$PY" scripts/extract_sheet_clips.py "$TASK_REPORT" "$BUILD/sheet_clips_jpg" \
-        --items-from data/items.json --dims-out "$BUILD/sheet_clip_dims_jpg.json"
+    if ! cut_clips; then
+        clips_present && exit 1   # two pins with one drawing: never guess which is wrong
+        # A damaged file must not stop the report; off the record, the finish list asks for another one.
+        echo "WARNING: no drawing could be cut from $(basename "$TASK_REPORT") (damaged or only partly downloaded?); the report is built without drawings"
+        TASK_REPORT=""
+        [ -f "$BUILD/sheet_clip_dims_jpg.json" ] || echo '{}' > "$BUILD/sheet_clip_dims_jpg.json"
+    fi
     # Fallback for older pulls or projects where PlanGrid's project record has no
     # address: prefill_config.py reads coverage.project first, then project.json.
-    if [ ! -f ../plangrid_mcp/project.json ]; then
+    if [ -n "$TASK_REPORT" ] && [ ! -f ../plangrid_mcp/project.json ]; then
         "$PY" scripts/task_report_to_pull.py "$TASK_REPORT" --header-only --out ../plangrid_mcp \
             || echo "    (Task Report header not read; the address stays [MISSING])"
     fi
@@ -195,6 +212,8 @@ echo "==> 4/5 build master"
 
 # --- 5. render -------------------------------------------------------------
 echo "==> 5/5 render"
+# A report or cover somebody edited in build/ since the last render is moved aside, never overwritten.
+"$PY" scripts/review_sheet.py aside "$BUILD"
 node scripts/gen_report.js "$BUILD"
 
 # The docx library emits every bookmark with the same numeric id, which makes
@@ -205,6 +224,8 @@ node scripts/gen_report.js "$BUILD"
 # The cover: EPLUS's own coversheet with the facts filled in (cover_mode
 # template), <output>-Cover.docx beside the body. Never drawn in gen_report.js.
 "$PY" scripts/fill_cover.py "$BUILD"
+# fill_cover.py is the last to write: from here on, any change to the two files is a person's.
+"$PY" scripts/review_sheet.py rendered "$BUILD"
 
 echo "==> verify"
 # Captured as well as shown, so run_record.py can quote it verbatim.

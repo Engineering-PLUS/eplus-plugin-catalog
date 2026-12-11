@@ -78,6 +78,13 @@ def task_rows(tasks_path):
     return (data.get("tasks") if isinstance(data, dict) else data) or []
 
 
+def lacks_photos(t):
+    """True for a row that does not say what its photos are: no list, or an empty
+    one while its own photos_count says there are some."""
+    photos = t.get("photos")
+    return not isinstance(photos, list) or (not photos and str(t.get("photos_count") or 0) != "0")
+
+
 def photos_from_tasks(tasks_path):
     """{"<number>": [photo, ...]} from a get_tasks / pull_tasks result saved as
     tasks.json (either {"coverage", "tasks": [...]} or a bare list) whose rows
@@ -121,7 +128,7 @@ def photo_metadata(pull):
         here, kept = inline.get(n), saved.get(n)
         if here and (not kept or any(pick_url(p) for p in here)):
             out[n] = here
-        elif kept and (here or not isinstance(t.get("photos"), list)):
+        elif kept and (here or lacks_photos(t)):
             out[n] = kept
     return out
 
@@ -190,6 +197,10 @@ def main():
     pull = os.path.abspath(args.pull)
     meta_path = os.path.join(pull, "mcp_photo_urls.json")
     tasks_path = os.path.join(pull, "tasks.json")
+    if os.path.isfile(tasks_path) and not task_rows(tasks_path):
+        print("ERROR: the pull holds 0 tasks; check the project and the filter of the get_tasks call, then fetch "
+              "its packet again", file=sys.stderr)
+        return 1
     meta = photo_metadata(pull)
     if photos_from_tasks(tasks_path):
         # MCP 0.7+ (get_tasks) returns each task's photos inline; materialise the

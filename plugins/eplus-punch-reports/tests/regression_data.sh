@@ -99,6 +99,12 @@ assert sorted(os.listdir(os.path.join(m, "photos"))) == ["pa__x.jpg", "pb__x.jpg
 m = os.path.join(tmp(), "mcp"); put(os.path.join(m, "tasks.json"), [{"number": 4, "uid": "t4"}])
 put(os.path.join(m, "mcp_photo_urls.json"), {"4": [{"uid": "ph", "title": "y", "url": base + "/b"}]}); r = py("fetch_photos.py", "--pull", m)
 assert os.listdir(os.path.join(m, "photos")) == ["ph__y.jpg"], r.stdout + r.stderr
+# ... and for a row with an empty photo list whose own count says there is one; it reaches the pull
+d = tmp(); m = os.path.join(d, "mcp"); put(os.path.join(m, "tasks.json"), {"tasks": [dict(task(n, f"t{n}"), photos_count=1, photos=[]) for n in (4, 5)]})
+put(os.path.join(m, "mcp_photo_urls.json"), {"4": [{"uid": "ph", "title": "y", "url": base + "/b"}]}); r = py("fetch_photos.py", "--pull", m)
+a = py("adapt_mcp_pull.py", "--pull", m, "--dest", os.path.join(d, "pull")); assert os.listdir(os.path.join(d, "pull", "photos")) == ["ph__y.jpg"], r.stdout + r.stderr + a.stdout
+assert "PHOTOS UNKNOWN: [5]" in a.stdout, a.stdout
+put(os.path.join(m, "tasks.json"), {"tasks": []}); r = py("fetch_photos.py", "--pull", m); assert r.returncode != 0 and "holds 0 tasks" in r.stderr, r.stdout + r.stderr
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "fetch_photos.py: no half photo is kept (cut short, left by a killed run, HTML page), PARTIAL when out of time" \
@@ -173,6 +179,8 @@ PYCHECK
 from smokelib import *
 d = tmp(); pull(d, [task(7, "a", "Missing ground bar."), task(7, "b", "Broken door lock.")]); r = py("consolidate.py", d, "-o", os.path.join(d, "i.json"))
 assert "SHARED NUMBERS   : [7]" in r.stdout, r.stdout
+dd = tmp(); pull(dd, [task(7, "a", deleted=True), task(7, "b"), task(8, "c"), task(8, "d")]); r = py("consolidate.py", dd, "-o", os.path.join(dd, "i.json"), "--keep-deleted"); t = get(os.path.join(dd, "triage.json"))
+assert t["shared_numbers"] == [7, 8] and "SHARED NUMBERS   : [7, 8]" in r.stdout and "of these, [7] count a task PlanGrid deleted" in r.stdout, (t, r.stdout)     # #7 is in the report once
 r, m = master(get(os.path.join(d, "i.json")), {"items": [draft(7)]}); assert r.returncode != 0 and "uid b" in r.stderr, "one text was printed for both: " + str(m)
 r, m = master(get(os.path.join(d, "i.json")), {"items": [draft(7, "Ground bar missing.", uid="a"), draft(7, "Door lock broken.", uid="b")]})
 assert r.returncode == 0 and [x["description"] for x in m] == ["Ground bar missing.", "Door lock broken."], r.stderr
@@ -180,6 +188,48 @@ r, m = master([item(7, uid="dead", deleted_in_plangrid=True), item(7, uid="live"
 assert m and [x["plangrid_ref"] for x in m] == ["#7", "#8"], ("a live pin was dropped with the deleted pin that shares its number", r.stderr, m)
 seen, items, out = pdf_route([{"head": "#7 Bar", "sheet": "T1", "desc": "Bar missing.", "photos": [(RED, "one")]}, {"head": "#7 Lock", "sheet": "T1", "desc": "Lock broken.", "photos": [(GREEN, "two")]}])
 assert seen == {(7, "Bar missing."): ["red"], (7, "Lock broken."): ["green"]}, seen
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "two tasks with one number: uid in every row, one dropped or merged by its uid, a number alone never picks one" \
+    || bad "a drop or a merge on a shared number loses the other task"
+from smokelib import *
+two = lambda: [item(2, ["p2"]), item(7, ["pa"], uid="a", description="Bar"), item(7, ["pb"], uid="b", description="Lock")]
+text = [draft(2), draft(7, "Bar missing.", uid="a"), draft(7, "Lock broken.", uid="b")]
+row = lambda m: [(x["plangrid_ref"], x["uid"], x["description"], x["photo_paths"]) for x in m]
+BAR, LOCK = ("#7", "a", "Bar missing.", ["pa.jpg"]), ("#7", "b", "Lock broken.", ["pb.jpg"])
+r, m = master(two(), {"items": text}); assert m and row(m)[1:] == [BAR, LOCK], (r.stderr, m)
+r, m = master(two(), {"items": text, "omit": ["b"]}); assert m and row(m)[1:] == [BAR], (r.stderr, m)
+for n in (7, "7", "#7"): r, m = master(two(), {"items": text, "omit": [n]}); assert m and [x["plangrid_ref"] for x in m] == ["#2"], (n, r.stderr, m)
+r, m = master(two(), {"items": text[:2], "omit": ["a"]}); assert r.returncode != 0 and "uid b" in r.stderr, "the dropped task's text went to the other one: " + str(m)
+for mg in ({"into": 2, "from": 7}, {"into": 7, "from": 2}):
+    r, m = master(two(), {"items": text, "merges": [mg]}); assert r.returncode != 0 and "uid a: 'Bar'" in r.stderr and "uid b: 'Lock'" in r.stderr, (mg, r.stderr, m)
+r, m = master(two(), {"items": text, "merges": [{"into": 2, "from": "a"}]}); assert m and m[0]["photo_paths"] == ["p2.jpg", "pa.jpg"] and row(m)[1:] == [LOCK], (r.stderr, m)
+r, m = master(two(), {"items": text, "merges": [{"into": "b", "from": "a"}]}); assert m and len(m) == 2 and sorted(m[1]["photo_paths"]) == ["pa.jpg", "pb.jpg"] and m[1]["uid"] == "b", (r.stderr, m)
+dead = [item(2, ["p2"]), item(7, ["pa"], uid="a", deleted_in_plangrid=True), item(7, ["pb"], uid="b")]
+r, m = master(dead, {"items": text, "merges": [{"into": 2, "from": 7}]}); assert m and m[0]["photo_paths"] == ["p2.jpg", "pb.jpg"], ("only one of them is live", r.stderr, m)
+r, m = master([item(1), item(2)], {"items": [draft(1), draft(2)], "merges": [{"into": 1, "from": 2}, {"into": 2, "from": 1}]}); assert r.returncode != 0 and "circle" in r.stderr, m
+# the order of the two does not depend on the order a pull lists them in
+d = tmp(); put(os.path.join(d, "sheets.json"), [])
+for rows in ([task(7, "a"), task(7, "b")], [task(7, "b"), task(7, "a")]):
+    put(os.path.join(d, "tasks.json"), rows); py("consolidate.py", d, "-o", os.path.join(d, "i.json")); assert [i["uid"] for i in get(os.path.join(d, "i.json"))] == ["a", "b"]
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "a photo the reviewer took out stays out; a pull photo named <uid>.jpg is found; notes re-run keeps both" \
+    || bad "a removed photo comes back, or a plain <uid>.jpg photo is lost"
+from smokelib import *
+r, m = master([item(1, ["a", "b", "c"]), item(2, ["d", "e"])], {"items": [draft(1, removed_photos=["a", "b.jpg", "e__x.jpg"]), draft(2, removed_photos=["d"])], "merges": [{"into": 1, "from": 2}]})
+assert m and m[0]["photo_paths"] == ["c.jpg"] and m[0]["photo_titles"] == ["x"], (r.stderr, m)
+d = tmp(); pull(d, [task(1, "t")], ["p1.jpg"], {"t": [{"uid": "p1", "title": "x"}]}); py("consolidate.py", d, "-o", os.path.join(d, "i.json"))
+py("normalize_photos.py", "--items", os.path.join(d, "i.json"), "--dest", os.path.join(d, "t"), "--dims-out", os.path.join(d, "dims.json"))
+r, m = master(get(os.path.join(d, "i.json")), {"items": [draft(1)]}); assert m[0]["photo_paths"] == os.listdir(os.path.join(d, "t")) == ["p1.jpg"], m
+d = tmp(); pipe = os.path.join(d, "_pipeline"); put(os.path.join(pipe, "build", "report.config.json"), {}); src = os.path.join(pipe, "data", "n.json"); out = os.path.join(pipe, "data", "drafted_items.json")
+for n in "xyz": open(os.path.join(d, n + ".jpg"), "wb").write(jpg())
+A, B = {"title": "A", "description": "Aa.", "photos": ["x.jpg", "y.jpg"]}, {"title": "B", "description": "Bb."}
+go = lambda *e: (put(src, {"items": list(e)}), py("notes_to_items.py", src, "--photos", d, "--pipeline", pipe))[1]
+go(A, B); x = get(out); x["items"][0].update(uid="note-1", removed_photos=["note-1-2.jpg"], origin="user_reviewed"); x["omit"] = ["note-2"]; put(out, x)
+r = go({"title": "N", "description": "New."}, dict(A, photos=["z.jpg", "x.jpg", "y.jpg"]), B); x = get(out); assert r.returncode == 0, r.stderr
+assert x["items"][1]["uid"] == "note-2" and x["items"][1]["removed_photos"] == ["note-2-3"] and x["omit"] == ["note-3"], x      # y.jpg is the third photo of item 2 now
+r, m = master(get(os.path.join(pipe, "data", "items.json")), x); assert [i["title"] for i in m] == ["N", "A"] and m[1]["photo_titles"] == ["z", "x"], m
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "Task Report only: a pin with no sheet or no title keeps its own photos; unplaced text is named; a wrong PDF writes nothing" \
@@ -209,15 +259,28 @@ def cut(name, specs):
 r = cut("a.pdf", [(1, RED), (2, RED), (3, BLUE)]); assert r.returncode == 0 and "pins on the same spot  : [(1, 2)]" in r.stdout and len(get(dims)) == 3, r.stdout + r.stderr
 r = cut("b.pdf", [(1, GREEN), (2, None)]); assert sorted(get(dims)) == ["item_1.jpg", "item_3.jpg"] == sorted(os.listdir(clips)), (r.stdout, os.listdir(clips))
 assert "kept, earlier report   : [3]" in r.stdout and "missing                : [2]" in r.stdout, r.stdout
-put(items, [{"number": 1}, {"number": 1}]); r = cut("c.pdf", [(1, RED)]); assert r.returncode == 0 and get(dims) == {} and "duplicate task headings" in r.stdout, r.stdout + r.stderr
+sim = get(os.path.join(d, "build", "sheet_clip_similarity.json")); assert sim["kept_from_earlier"] == [3] and sim["task_report"] == "b.pdf" and sim["headings"] == [1, 2], sim     # the finish list names them
+put(items, [{"number": 1, "deleted_in_plangrid": True}, {"number": 1}]); r = cut("e.pdf", [(1, RED)]); assert list(get(dims)) == ["item_1.jpg"], "the live pin lost its drawing to a deleted one: " + r.stdout
+put(os.path.join(d, "items2.json"), [item(1, uid="a", deleted_in_plangrid=True), item(1, uid="b")]); put(os.path.join(d, "dr.json"), [draft(1, uid="a"), draft(1, uid="b")])
+put(os.path.join(d, "build", "dims2", "sheet_clip_dims_jpg.json"), get(dims)); mk = lambda: py("build_master.py", "--items", os.path.join(d, "items2.json"), "--drafted", os.path.join(d, "dr.json"), "-o", os.path.join(d, "build", "dims2", "m.json"))
+mk(); assert list(get(os.path.join(d, "build", "dims2", "sheet_clip_dims_jpg.json"))) == ["item_1.jpg"]      # the deleted one is left out
+put(os.path.join(d, "build", "dims2", "report.config.json"), {"deleted_pins": "keep"}); r = mk(); assert "item_1.jpg" not in get(os.path.join(d, "build", "dims2", "sheet_clip_dims_jpg.json")), "a deleted pin shows the live pin's drawing: " + r.stdout
+r = mk(); assert "no pin clip" in r.stdout and "item_1.jpg" not in get(os.path.join(d, "build", "dims2", "sheet_clip_dims_jpg.json")), r.stdout      # the same on every later render
+put(os.path.join(d, "build", "dims2", "report.config.json"), {"deleted_pins": "drop"}); r = mk(); assert get(os.path.join(d, "build", "dims2", "sheet_clip_dims_jpg.json")) == get(dims), "the live pin's drawing did not come back: " + r.stdout
+put(items, [{"number": 1}, {"number": 1}]); cut("f.pdf", [(2, RED)]); assert get(dims) == {}, "two tasks kept one earlier drawing"
+r = cut("c.pdf", [(1, RED)]); assert r.returncode == 0 and get(dims) == {} and "duplicate task headings" in r.stdout, r.stdout + r.stderr
 PYCHECK
 
-"$PY" - <<'PYCHECK' 2>&1 && ok "build_master.py: numeric range keeps its hyphen, sanitize is stable, duplicate drafts refused, no item lost in a merge" \
+"$PY" - <<'PYCHECK' 2>&1 && ok "build_master.py: a spaced hyphen between numbers is left as written, sanitize is stable, duplicate drafts refused, no item lost in a merge" \
     || bad "build_master.py changes a range, or loses text, photos or items quietly"
 from smokelib import *
 import build_master as bm
-assert bm.sanitize("Cabinets 10 - 12 lack labels") == "Cabinets 10-12 lack labels" and bm.sanitize("IDF 2 - rack 4") == "IDF 2, rack 4"
-for s in ("x - - y", "a – – b", "Panel A , , B"): assert bm.sanitize(bm.sanitize(s)) == bm.sanitize(s), s
+same = ("Rack 3 - 48 port panel", "Cabinets 10 - 12", "Room 101 - 3 open boxes", "Panel LP-2 - 20A breaker", "Rows 1 - 2 - 3", "10-12")
+for s in same: assert bm.sanitize(s) == s, (s, bm.sanitize(s))      # a range and a pause read the same, so neither is touched
+for s, want in (("Rows 10–12", "Rows 10-12"), ("Rows 10—12", "Rows 10-12"), ("Rows 10 – 12", "Rows 10 - 12"), ("Rows 10  —  12", "Rows 10 - 12"), ("Rows 10  -  12", "Rows 10 - 12"), ("IDF 2 - rack 4", "IDF 2, rack 4"),
+                ("Open box—no cover", "Open box, no cover"), ("Rack A - 12 ports", "Rack A, 12 ports"), ("x  -  y", "x, y"), ("10 - - 12", "10, 12")): assert bm.sanitize(s) == want, (s, bm.sanitize(s))
+for s in same + ("x - - y", "a – – b", "Panel A , , B", "1 – – 2", "3 -  – 4 - 5"): assert bm.sanitize(bm.sanitize(s)) == bm.sanitize(s), s
+r, m = master([item(1)], {"items": [draft(1, "Rack 3 - 48 port panel lacks labels.", origin="user_reviewed")]}); assert m and m[0]["description"] == "Rack 3 - 48 port panel lacks labels.", r.stderr
 r, m = master([item(1)], {"items": [draft(1, "Reviewed.", origin="user_reviewed"), draft(1, "Older.")]}); assert r.returncode != 0 and "two different entries for [1]" in r.stderr, m
 r, m = master([item(1, ["a"]), item(2, ["b"])], {"items": [draft(1)], "merges": [{"into": "1", "from": "#2", "drop_photos": [""]}]}); assert m and m[0]["photo_paths"] == ["a.jpg", "b.jpg"], (r.stderr, m)
 r, m = master([item(1, ["a"]), item(2, ["b"]), item(3, ["c"])], {"items": [draft(3)], "merges": [{"into": 3, "from": 2}, {"into": 2, "from": 1}]}); assert sorted(m[0]["photo_paths"]) == ["a.jpg", "b.jpg", "c.jpg"], m
@@ -238,8 +301,37 @@ x = get(out); x["items"][0].update(description="Reviewer wording.", origin="user
 r = go(note("Tray", "Tray not bonded."), A, B, C); x = get(out); assert r.returncode == 0, r.stderr
 assert [(i["number"], i["title"]) for i in x["items"]] == [(1, "Tray"), (2, "Labels"), (3, "Debris"), (4, "Dust")] and x["items"][1]["description"] == "Reviewer wording.", x
 assert x["items"][2]["photo_mode"] == "none" and x.get("omit") == [4] and x.get("merges") == [{"into": 2, "from": 3}], x     # they follow the item, not the number
+rs = os.path.join(pipe, "data", "review_sheet.json"); put(rs, {"order": ["#4", "R1", "#1", "#2", "#3"], "added": [{"plangrid_ref": "R1"}]})
+go(A, note("New", "New one."), B, C); assert get(rs) == {"order": ["#4", "R1", "#1", "#3"], "added": [{"plangrid_ref": "R1"}]}, get(rs)     # Dust stays first, the note that is gone leaves
 r = go(B); assert "NOT KEPT" in r.stdout and "Reviewer wording." in r.stdout, r.stdout
 r = go(note("A", "B.", date="2026-13-45")); assert r.returncode != 0 and "real date" in r.stderr, r.stdout
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "notes_to_items.py: one note in several rooms keeps each room's approved wording; what cannot be told is named and kept aside" \
+    || bad "notes_to_items.py gives one room's approved wording to another"
+from smokelib import *
+pipe = os.path.join(tmp(), "_pipeline"); ph = os.path.dirname(pipe); put(os.path.join(pipe, "build", "report.config.json"), {}); src = os.path.join(pipe, "data", "n.json"); out = os.path.join(pipe, "data", "drafted_items.json")
+for k in "abcd": open(os.path.join(ph, k + ".jpg"), "wb").write(jpg())
+N = lambda room, *p: {"title": "Label", "description": "Cabinet is missing its label.", "location": room, "photos": [x + ".jpg" for x in p]}
+def go(then, now, *omit):
+    """The wording each entry of `now` has after `then` was reviewed ("approved 1", "approved 2", ...)."""
+    for f in os.listdir(os.path.dirname(src)) if os.path.isdir(os.path.dirname(src)) else []: os.remove(os.path.join(os.path.dirname(src), f))
+    put(src, {"items": then}); r = py("notes_to_items.py", src, "--photos", ph, "--pipeline", pipe); assert r.returncode == 0, r.stderr
+    x = get(out); x["omit"] = list(omit)
+    for i in x["items"]: i.update(description=f"approved {i['number']}", origin="user_reviewed")
+    put(out, x); put(src, {"items": now}); r = py("notes_to_items.py", src, "--photos", ph, "--pipeline", pipe); assert r.returncode == 0, r.stderr
+    return [i["description"].replace("Cabinet is missing its label.", "-") for i in get(out)["items"]], r.stdout
+A, B, C = N("Room 101", "a"), N("Room 205", "b"), N("Room 310", "c")
+got, o = go([A, B, C], [B, C]); assert got == ["approved 2", "approved 3"] and "NOT KEPT" in o and "approved 1" in o, (got, o)
+assert get(os.path.join(os.path.dirname(src), "notes_runs.json")) == [{"1": None, "2": 1, "3": 2}]
+assert go([A, B, C], [C, N("", "d"), B, A])[0] == ["approved 3", "-", "approved 2", "approved 1"]                # moved about, one added
+assert go([A, B, C], [N("Room 101", "a", "d"), N("Room 206", "b"), C])[0] == ["approved 1", "approved 2", "approved 3"]     # a photo added, a room corrected
+got, o = go([A, B], [N("Room 101", "b"), N("Room 205", "a")]); assert got == ["-", "-"] and o.count("NOT KEPT") == 2, (got, o)    # the room says one thing, the photo another
+got, o = go([A], [C]); assert got == ["-"] and "NOT KEPT" in o, (got, o)                                         # another room and another photo
+got, o = go([A], [N("Room 102", "a")]); assert got == ["approved 1"] and "NOT KEPT" not in o, (got, o)
+same = [N(""), N(""), N("")]; assert go(same, [N("Room 1", "d")] + same)[0] == ["-", "approved 1", "approved 2", "approved 3"]     # nothing tells them apart, none is missing
+got, o = go(same, same[1:], 1); assert got == ["-", "-"] and o.count("NOT KEPT") == 3 and "it was dropped from the report" in o, (got, o)
+kept = [f for f in os.listdir(os.path.dirname(src)) if f.startswith("drafted_items.json.") and f.endswith(".bak.json")]; assert len(kept) == 1 and get(os.path.join(os.path.dirname(src), kept[0]))["items"][2]["description"] == "approved 3", kept
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "blank_template.py keeps a drafted report's data; locate_inputs.py counts versions from punch reports only" \
@@ -249,6 +341,9 @@ d = tmp(); data = os.path.join(d, "data"); put(os.path.join(data, "items.json"),
 r = py("blank_template.py", "--data", data); assert r.returncode == 0 and "KEPT" in r.stdout, r.stdout
 assert get(os.path.join(data, "drafted_items.before-blank-1.json"))["items"][0]["description"] == "Real work." and get(os.path.join(data, "items.before-blank-1.json")) == [{"number": 5}]
 r = py("blank_template.py", "--data", data); assert not os.path.exists(os.path.join(data, "items.before-blank-2.json")), "a blank draft needs no copy"
+put(os.path.join(data, "review_sheet.json"), {"order": ["#2", "R1"], "added": [{"plangrid_ref": "R1"}], "imported": ["md5"]}); r = py("blank_template.py", "--data", data)
+assert get(os.path.join(data, "review_sheet.before-blank-2.json"))["order"] == ["#2", "R1"] and get(os.path.join(data, "review_sheet.json")) == {"imported": ["md5"]}, "the blank report carries the reviewer's rows"
+assert "review_sheet.before-blank-2.json" in r.stdout and not os.path.exists(os.path.join(data, "items.before-blank-2.json")), r.stdout
 p = os.path.join(d, "mnt", "CTX2"); os.makedirs(p); os.makedirs(os.path.join(d, "mnt", "outputs")); open(os.path.join(p, "CTX2-RFI-DRAFT-v3.2.docx"), "wb").close()
 v = lambda: json.loads(py("locate_inputs.py", "ctx2", "--mnt", os.path.join(d, "mnt"), "--json").stdout)["next_version"]
 assert v() == "0.1", v(); open(os.path.join(p, "CTX2-Punch-Report-DRAFT-v0.4.docx"), "wb").close(); assert v() == "0.5", v()
@@ -275,6 +370,10 @@ r = sh("pull_mcp.sh", "--dest", m, base + "/f/a/tasks.json"); assert r.returncod
 for path in ("/f/b/tasks.json", "/f/c/tasks.json"):     # expired, then cut short
     r = sh("pull_mcp.sh", "--dest", m, base + path); assert r.returncode != 0 and "FETCH FAILED" in r.stdout and os.listdir(m) == ["tasks.json"], (r.stdout, os.listdir(m))
     assert open(os.path.join(m, "tasks.json"), "rb").read() == body
+bad = {"/f/html/tasks.json": b"<html>sign in</html>", "/f/err/tasks.json": b'{"error": "unauthorized"}', "/f/sha/tasks.json": b'{"tasks": []}'}; b2 = serve({k: (200, v, None) for k, v in bad.items()})
+for path in bad:     # status 200 with the wrong content
+    r = sh("pull_mcp.sh", "--dest", m, b2 + path + ("#" + "0" * 64 if "sha" in path else "")); assert r.returncode != 0 and "still in place" in r.stdout, (path, r.stdout + r.stderr)
+    assert os.listdir(m) == ["tasks.json"] and open(os.path.join(m, "tasks.json"), "rb").read() == body, (path, os.listdir(m))
 for s in ("pull_mcp.sh", "fetch_task_report.sh"):
     lim = re.search(r"curl -sS.*--max-time (\d+)", open(s, encoding="utf-8").read()); assert lim and int(lim.group(1)) < 177, s
 PYCHECK

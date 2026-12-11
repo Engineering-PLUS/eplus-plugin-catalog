@@ -106,7 +106,8 @@ RENDER_ONLY=1 bash scripts/run_pipeline.sh
 ```
 
 Read what the import prints (`imported : 3 reworded, 1 dropped, 1 added, order
-changed`) and give the user those counts. Only cells the reviewer changed are
+changed`) and give the user those counts and the `note` lines: they name wording this
+sheet replaced, a change the reviewer took back, and rows it did not import. Only cells the reviewer changed are
 taken. Wording and dropped items go to `data/drafted_items.json`, order and added
 rows to `data/review_sheet.json`, so they survive every later render. An edited
 sheet left in `build/` and never imported is kept as
@@ -116,10 +117,12 @@ version before 0.9.19 does not say which cells were changed, so all of its wordi
 is taken: read the `note` lines, which name each approved wording it replaced.
 
 Yellow cells editable, grey generated and ignored on import, so photo paths and
-sheet clips cannot be corrupted by editing the sheet. `Include? = N` drops an
-item (so does deleting its row), `Order` (spaced by 10) reorders, a row with no
-PlanGrid ref inserts one, shown as R1, R2 and so on (to add an item by copying a
-row, clear its ref). When two PlanGrid tasks share a number, the second one's ref
+sheet clips cannot be corrupted by editing the sheet. `Include?` takes Y
+or nothing (keep) and N (drop); deleting a row drops its item too. `Order` (spaced by
+10) reorders. Any other word in `Include?`, or an `Order` that is not a number, stops
+the import and names the row. A row with no PlanGrid ref, typed anywhere under the
+list, inserts an item, shown as R1, R2 and so on (to add one by copying a row, clear
+its ref). When two PlanGrid tasks share a number, the second one's ref
 reads `#7 (2)`.
 Date Recorded and the deleted-in-PlanGrid flag are shown as grey columns. A
 timestamped `.bak.json` is written in `data/` before anything changes.

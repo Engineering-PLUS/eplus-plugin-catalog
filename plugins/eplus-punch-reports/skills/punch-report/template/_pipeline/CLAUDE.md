@@ -261,8 +261,10 @@ The import prints how many items it reworded, dropped and added; give the user
 those counts. The edits are kept in `data/` and survive every later render.
 
 Yellow = editable, grey = generated and ignored on import, so photo paths and
-sheet clips cannot be corrupted by editing the sheet. `Include? = N` drops an
-item, `Order` reorders, a new row with a blank PlanGrid ref inserts an item. A
+sheet clips cannot be corrupted by editing the sheet. `Include?` takes Y or
+nothing (keep) and N (drop), `Order` (a number) reorders, a new row with a blank
+PlanGrid ref inserts an item. Anything else in those two columns stops the import
+and names the row. Read the `note` lines the import prints. A
 timestamped `.bak.json` is written before anything changes.
 
 ---
@@ -318,7 +320,8 @@ timestamped `.bak.json` is written before anything changes.
 - **Visit sections are a config key, not a renderer edit.** `visit_sections:
   "by_date"` in `report.config.json` (or an explicit `visit_breaks` list)
   puts a Heading 1 "Site Visit N, MM/DD/YYYY" on the first item of each pin
-  date; the TOC lists it and Word regenerates it with the items. Without the
+  date, numbered in date order, when the items of each date stand together; the
+  TOC lists it and Word regenerates it with the items. Without the
   key the report is a flat list and Date Recorded carries the split.
 - **The pin clip is rendered at double width** (about 3.17in). With no location
   data it is the only thing on the page that says where the item is. Display width

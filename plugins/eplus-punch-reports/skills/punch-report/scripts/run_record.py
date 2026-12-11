@@ -36,6 +36,8 @@ from collections import Counter
 
 START, END = "<!-- run-record:start -->", "<!-- run-record:end -->"
 DQ_START, DQ_END = "<!-- data-quality:start -->", "<!-- data-quality:end -->"
+# a copy somebody edited, set aside by review_sheet.py: never this run's output
+EDITED_RE = re.compile(r"-edited-\d{8}_\d{6}(?:-\d+)?\.(?:docx|xlsx)$", re.I)
 VERSIONED = ("gen_report.js", "verify_report.py", "build_master.py", "consolidate.py",
              "extract_sheet_clips.py", "adapt_mcp_pull.py", "run_pipeline.sh")
 
@@ -144,7 +146,7 @@ def main():
     triage = load(os.path.join(data, "triage.json"), {})
     master = load(os.path.join(build, "master_report_items.json"), [])
     cfg = load(os.path.join(build, "report.config.json"), {})
-    clips = load(os.path.join(build, "sheet_clip_dims_jpg.json"), {})
+    clips = {k: v for k, v in load(os.path.join(build, "sheet_clip_dims_jpg.json"), {}).items() if not k.startswith("withheld:")}
     sim = load(os.path.join(build, "sheet_clip_similarity.json"), {})
     pull = args.pull or prev.get("inputs", {}).get("pull")
     task_report = args.task_report or prev.get("inputs", {}).get("task_report")
@@ -178,7 +180,7 @@ def main():
         scope = prev["scope_rules"]
     output = os.path.join(build, cfg.get("output_filename", "")) if cfg.get("output_filename") else None
     docx = [f for f in glob.glob(os.path.join(build, "*.docx"))
-            if not os.path.basename(f).startswith("~$") and not f.lower().endswith("-cover.docx")]
+            if not os.path.basename(f).startswith("~$") and not f.lower().endswith("-cover.docx") and not EDITED_RE.search(f)]
     newest = max(docx, key=os.path.getmtime) if docx else output
     cover_file = re.sub(r"\.docx$", "-Cover.docx", newest, flags=re.I) if newest else None
     cover_file = os.path.basename(cover_file) if cover_file and os.path.isfile(cover_file) else None
@@ -200,8 +202,8 @@ def main():
             "no_photos": no_content, "valid_sheet": len(valid_sheet), "photos": photos,
             # clip dims are keyed by file name (item_<N>.jpg); accept bare numbers too
             "sheet_clips": len(clips),
-            "clip_missing": [i["number"] for i in items
-                             if str(i["number"]) not in {re.sub(r"^item_(\d+)\.jpe?g$", r"\1", str(k)) for k in clips}],
+            "clip_missing": [n for n in dict.fromkeys(i["number"] for i in items)
+                             if str(n) not in {re.sub(r"^item_(\d+)\.jpe?g$", r"\1", str(k)) for k in clips}],
             "with_room": len(with_room), "photographers": dict(photographers), "photo_dates": dates,
             "pin_dates": sorted({str(i.get("created_at") or "")[:10] for i in items if i.get("created_at")}),
             # consolidate keeps every deleted pin since 0.9.0; build master applies
@@ -209,7 +211,8 @@ def main():
             "deleted_retained": [int(str(m.get("plangrid_ref", "")).lstrip("#") or 0)
                                  for m in master if m.get("deleted_in_plangrid")],
             "deleted_dropped": [i["number"] for i in items if i.get("deleted_in_plangrid")
-                                and f"#{i['number']}" not in {m.get("plangrid_ref") for m in master}],
+                                and not any(m["uid"] == i.get("uid") if m.get("uid") else m.get("plangrid_ref") == f"#{i['number']}"
+                                            for m in master)],
             "in_report": len(master),
         },
         "drafting": {"origins": dict(origins), "confidence": dict(confidence),
@@ -291,7 +294,8 @@ def main():
     # run so the paperwork never carries the template's name or version.
     out_name = rec["output"]["file"] or ""
     ver_m = re.search(r"-DRAFT-v(\d+(?:\.\d+)*)", out_name, flags=re.I)
-    xlsx = [f for f in glob.glob(os.path.join(build, "*.xlsx")) if not os.path.basename(f).startswith("~$")]
+    xlsx = [f for f in glob.glob(os.path.join(build, "*.xlsx"))
+            if not os.path.basename(f).startswith("~$") and not EDITED_RE.search(f)]
     # A template hint ("<PlanGrid project name, internal; ...>") is not a value.
     # Field result 2026-09-23: the data-only run before prefill_config.py filled
     # the ISSUES-LIST heading with that hint, and the placeholder was consumed.

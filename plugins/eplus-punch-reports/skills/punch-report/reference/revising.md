@@ -51,9 +51,12 @@ cd <new workspace>/_pipeline && bash scripts/install_deps.sh
 python3 scripts/update_report.py <changes> --deliver
 ```
 
-If `--deliver` stops because the folder holds a newer version, this workspace is an
-old one: rebuild from the newest package and repeat the change there. Add
-`--keep-previous` only when the user wants to go on from the older version.
+`--deliver` and `package.py` stop when the folder holds this report as another chat
+delivered it, also with `--replace` or `--version`. Rebuild from the package the
+message names and repeat there what was changed here since the last delivery. Add
+`--keep-previous` (without `--replace`) only when the user wants to go on from this
+chat's report; the other one then stays in the folder. `data/deliveries.json` is how
+the scripts know whose report it is: never edit or delete it.
 
 `locate_inputs.py` names the newest package in the project folder. The package
 supplies the data and decisions; the plugin supplies the scripts (the stamper
@@ -75,16 +78,28 @@ update; the first run ran it.
   Each render is on record in `data/printed_wording.json`, so a returned copy of
   an old version does not put old wording back. A document rendered before 0.9.19
   has no record: all of its text is taken, and each approved wording it replaces
-  is printed. Items are matched by their photos (exact picture signature), and
-  items without one by title, then description. A photo the reviewer deleted
+  is printed. Items are matched by their photos (exact picture signature); an item
+  without one by its title or description, and only when that is certain. An item it
+  cannot tell for sure is not imported and is named with its words: find out which
+  item it is, then give it the words with `--item N`. A photo the reviewer deleted
   stays out from then on.
 
   **Act on every line it prints, above all under `NEEDS A DECISION`**, and tell
   the user what could not be brought in. A photo pasted in Word is saved in
   `_pipeline/review/` and is not in the next version; the reviewer pastes it
   again. A removed or changed Editor's Note comes with the command that keeps the
-  change. Never import the same file twice. It is still marked a prototype, so
-  compare every entry it wrote with the reviewed document before you deliver.
+  change. Never import the same file twice.
+
+  Named there and never imported: a changed date, drawing sheet, location, caption,
+  visit title, photo order or item order; anything on page 1, the contents page, the
+  header or the footer; a photo moved to another item; an added row (R1) deleted or
+  moved in Word. Act on each one or tell the user; the next delivery repeats what is
+  left open. A printed command with `...` or `<...>` in it needs the real text first;
+  every other one runs as printed, with `python3 scripts/` in front.
+
+  Compare every item with the reviewed document before you deliver, and render after
+  an import: `package.py` refuses a report from before the last change
+  (`update_report.py --deliver` renders by itself).
 
   Comments come back with `scripts/read_comments.py`;
   apply each with `update_report.py --item N ...`. Deliver once, after the last
@@ -101,7 +116,9 @@ update; the first run ran it.
   auto-omitted) and leaves out every pin in `omit`. `into`, `from` and `omit`
   take PlanGrid numbers, or uids from `data/items.json` when two tasks share a
   number; a merge on a shared number stops and names both. Rewording a pin that is
-  merged into another does not show: reword the item it went into. Never mutate `items.json`
+  merged into another does not show: reword the item it went into. Add a merges
+  block only where the import says the reviewer merged the pins; when it also names a
+  photo the reviewer threw away, run the printed command too. Never mutate `items.json`
   to represent a human decision; a re-run of consolidate would erase it.
 - **New site visits need their own Task Report export** for sheet clips (see
   Step 6 in `reference/build-data.md`); do not salvage clips from the previous

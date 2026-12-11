@@ -44,7 +44,7 @@ import re
 import shutil
 import sys
 
-from fetch_photos import photo_name
+from fetch_photos import lacks_photos, photo_name
 
 BOOL_FIELDS = ("deleted", "archived", "pin_deleted", "published")
 INT_FIELDS = ("number", "photos_count", "comments_count")
@@ -109,8 +109,9 @@ def main():
     # never cross-contaminate each other's photo lists.
     photo_meta_by_uid = {}
     for t in tasks:
-        if isinstance(t.get("photos"), list) and t.get("uid"):
+        if not lacks_photos(t) and t.get("uid"):
             photo_meta_by_uid[t["uid"]] = [p for p in t["photos"] if isinstance(p, dict) and p.get("uid")]
+    inline_uids = {p["uid"] for photos in photo_meta_by_uid.values() for p in photos}
     if not photo_meta:
         # Legacy fallback map keyed by number (merges without overwriting duplicates)
         for t in tasks:
@@ -172,7 +173,7 @@ def main():
     # --- tasks and photos ---------------------------------------------------
     nested = []
     from_live = from_pdf = 0
-    missing = []
+    missing, unlisted = [], []
     for t in tasks:
         nt = dict(t)
         for k in INT_FIELDS:
@@ -200,7 +201,9 @@ def main():
         nested.append(nt)
 
         photos = (photo_meta_by_uid[t["uid"]] if t.get("uid") in photo_meta_by_uid
-                  else photo_meta.get(str(num), []))
+                  else [p for p in photo_meta.get(str(num), []) if p["uid"] not in inline_uids])
+        if not photos and isinstance(t.get("photos"), list) and lacks_photos(t):
+            unlisted.append(num)
         detail = {"task_uid": t["uid"], "photos": [
             {"uid": p["uid"], "title": p.get("title"),
              # who took the photo, when the row says; else the pin's author
@@ -243,6 +246,9 @@ def main():
     print(f"photos       : {from_live} live originals, {from_pdf} from the Task Report PDF")
     if missing:
         print(f"MISSING      : {missing}  (neither photos/ nor pdf_photos/ has them)")
+    if unlisted:
+        print(f"PHOTOS UNKNOWN: {unlisted} have photos in PlanGrid (photos_count) but the pull lists none. Call get_task "
+              "for each, save them in mcp_photo_urls.json, then run fetch_photos.py and this script again")
     route = "live" if from_live and not from_pdf else ("pdf" if from_pdf and not from_live else "mixed")
     if not from_live and not from_pdf:
         route = "none"

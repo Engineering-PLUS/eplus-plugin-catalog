@@ -32,6 +32,9 @@ Rules enforced here so the renderer never has to care:
     are applied in memory: the absorbed pin's photos fold into the target in
     chronological order (deduped by uid, named photos dropped) and the absorbed
     pin is omitted. items.json is never mutated to record a human decision.
+    N and M are PlanGrid numbers or uids; a number two tasks share needs the uid.
+  - An entry's optional "removed_photos": [uid or file name, ...] names photos a
+    reviewer took out of the report; they stay out of every later render.
   - date_recorded is the PIN's created_at (MM/DD/YYYY), never a photo timestamp.
     Field result 2026-09-14: the renderer used to take the date from photo
     titles, so 27 of 38 photo-less items printed "N/A" and the report had to be
@@ -42,8 +45,11 @@ Rules enforced here so the renderer never has to care:
     "drop" (default) or "keep"; KEEP_DELETED=1 still means keep. Kept pins
     carry the flag so the renderer banners them and marks the TOC. Changing
     the decision is therefore a re-render, never a data re-run.
-  - drafted_items.json may carry "omit": [N, ...], pins the reviewer dropped
-    from the report (update_report.py --drop). items.json is never edited.
+  - drafted_items.json may carry "omit": [N or uid, ...], pins the reviewer
+    dropped from the report (update_report.py --drop). A number drops every task
+    that has it, a uid that task only. items.json is never edited.
+  - Every row carries the task's "uid" when it has one: the plangrid_ref alone
+    does not tell two tasks with one number apart.
   - Entries with "blank": true (blank_template.py, an empty fill-in report)
     render as empty pages: no title, no description, no N/A, no voice check.
 
@@ -123,13 +129,16 @@ def normalize_sheet(name):
 def sanitize(s):
     """Remove em/en dashes and hyphens used as em dashes. Preserve real hyphens.
 
-    A dash between digits is a range and becomes a hyphen ("10–12" and "10 - 12"
-    -> "10-12"; a comma there would say cabinets 10 and 12, not 10 through 12).
-    A spaced hyphen counts as a range only when the numbers go up: "Room 101 - 3
-    open boxes" is a pause and becomes "Room 101, 3 open boxes".
+    A dash between digits becomes a hyphen with the same spacing ("10–12" ->
+    "10-12", "10 – 12" -> "10 - 12"; a comma there would say cabinets 10 and 12,
+    not 10 through 12). A spaced hyphen between digits stays exactly as written:
+    "Cabinets 10 - 12" is a range and "Rack 3 - 48 port panel" is a pause, no rule
+    can tell them apart, and the wrong guess names a device that does not exist.
     Any other dash becomes a comma with its spacing normalised: field result
     2026-09-23, "Switch Cabinet Position – Cabinets 201 & 202" rendered as
     "Position , Cabinets" because the dash was replaced in place.
+    A blank line becomes one line break before that: collapsed to a space, it turned
+    "Two conditions:\\n\\n- open floor box" into "Two conditions:, open floor box".
 
     Repeated until nothing changes, so text that has been through once (a saved
     edit, marked user_reviewed) is always clean the next time.
@@ -144,10 +153,11 @@ def sanitize(s):
 
 
 def _sanitize_once(s):
-    s = re.sub(r"(\d+) - (?=(\d+))", lambda m: m[1] + ("-" if int(m[1]) < int(m[2]) else ", "), s)
+    s = re.sub(r"\s*\n\s*", "\n", s)
+    s = re.sub(r"(?<=\d)(?: +- +|\s+[–—]\s+)(?=\d)", " - ", s)
     s = re.sub(r"(?<=\d)\s*[–—]\s*(?=\d)", "-", s)
     s = re.sub(r"\s*[–—]\s*", ", ", s)
-    s = re.sub(r" - ", ", ", s)
+    s = re.sub(r"(?<!\d) - | - (?!\d)", ", ", s)
     s = re.sub(r",\s*,", ",", s)
     s = re.sub(r"\s+,", ",", s)
     s = re.sub(r"\s{2,}", " ", s)
@@ -176,12 +186,30 @@ def fmt_date(iso):
     return f"{m.group(2)}/{m.group(3)}/{m.group(1)}" if m else None
 
 
+def named(refs, uids):
+    """Split a list of pins into ({numbers}, {uids}); "7" and "#7" are numbers."""
+    numbers, ids = set(), set()
+    for r in refs:
+        s = str(r).strip()
+        if s not in uids and s.lstrip("#").isdigit():
+            numbers.add(int(s.lstrip("#")))
+        elif s:
+            ids.add(s)
+    return numbers, ids
+
+
+def keep_photos(photos, entry):
+    """The photos a reviewer did not take out of the report ("removed_photos")."""
+    out = {str(n).strip() for n in (entry or {}).get("removed_photos") or []}
+    return [p for p in photos if not out & {p["uid"], f"{p['uid']}.jpg", os.path.basename(p.get("path") or "")}]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--items", default="data/items.json")
     ap.add_argument("--drafted", default="data/drafted_items.json")
     ap.add_argument("-o", "--out", default="build/master_report_items.json")
-    ap.add_argument("--omit", default="", help="comma list of PlanGrid numbers to drop")
+    ap.add_argument("--omit", default="", help="comma list of PlanGrid numbers or uids to drop")
     ap.add_argument("--config", default=None,
                     help="report.config.json (default: beside the output); read for deleted_pins")
     args = ap.parse_args()
@@ -202,7 +230,7 @@ def main():
     if isinstance(drafted_doc, dict):
         drafted_list = drafted_doc["items"]
         merges = drafted_doc.get("merges", [])
-        omit_doc = [int(x) for x in drafted_doc.get("omit", [])]
+        omit_doc = drafted_doc.get("omit") or []
     else:
         drafted_list = drafted_doc
         merges = []
@@ -218,14 +246,27 @@ def main():
     for d in drafted_list:
         if d.get("uid"):
             drafted_uid[d["uid"]] = d
-        prev = drafted.get(d["number"])
-        if prev is not None and prev != d and not (d.get("uid") and prev.get("uid") and d["uid"] != prev["uid"]):
+        same = drafted.setdefault(d["number"], [])
+        if any(p != d and not (d.get("uid") and p.get("uid") and d["uid"] != p["uid"]) for p in same):
             twice.add(d["number"])
-        drafted[d["number"]] = d
+        if d not in same:
+            same.append(d)
     if twice:
         sys.exit(f"ERROR: {args.drafted} has two different entries for {sorted(twice)}; keep one of each "
                  "(when two PlanGrid tasks share the number, give each entry its \"uid\" from items.json).")
-    omit = {int(x) for x in args.omit.split(",") if x.strip()} | set(omit_doc)
+    uids = {i["uid"] for i in items if i.get("uid")}
+    omit, omit_uids = named(args.omit.split(",") + list(omit_doc), uids)
+
+    def entry_of(it):
+        """The task's own entry: the one with its uid, else the one for its number,
+        never one that belongs to another task with the same number."""
+        if it.get("uid") in drafted_uid:
+            return drafted_uid[it["uid"]]
+        free = [d for d in drafted.get(it["number"], []) if d.get("uid") not in uids]
+        return free[0] if len(free) == 1 else None
+
+    def label(it):
+        return f"#{it['number']} uid {it.get('uid')}: {(it.get('description') or it.get('title') or '(no note)')[:80]!r}"
 
     # Pins PlanGrid has deleted or archived. Since 0.9.0 consolidate keeps them
     # (flagged deleted_in_plangrid) and THIS step applies the decision, so
@@ -235,32 +276,53 @@ def main():
     keep_deleted = str(cfg.get("deleted_pins") or "").lower() == "keep" \
         or os.environ.get("KEEP_DELETED", "").strip() not in ("", "0")
     deleted_nums = [i["number"] for i in items if i.get("deleted_in_plangrid")]
-    if not keep_deleted:
+    absorbed = []
+
+    def dropped(it):
+        return it["number"] in omit or it.get("uid") in omit_uids
+
+    def left_out(it):
         # by task, not by number: a live pin can share a deleted pin's number
-        live = {i["number"] for i in items if not i.get("deleted_in_plangrid")}
-        items = [i for i in items if not (i.get("deleted_in_plangrid") and i["number"] in live)]
-        omit |= set(deleted_nums) - live
+        return dropped(it) or any(it is a for a in absorbed) \
+            or bool(it.get("deleted_in_plangrid") and not keep_deleted)
+
+    for it in items:
+        it["photos"] = keep_photos(it["photos"], entry_of(it))
 
     # Apply merges in memory: fold the absorbed pin's photos in, dedupe by uid,
     # keep chronological order, drop named photos, and auto-omit the absorbed pin.
-    by_num = {i["number"]: i for i in items}
-    merges = [dict(mg, **{k: int(str(mg[k]).strip().lstrip("#")) for k in ("into", "from")}) for mg in merges]
+    def merge_end(mg, k):
+        """The one task a merge's "into" or "from" names."""
+        numbers, ids = named([mg[k]], uids)
+        hits = [i for i in items if i["number"] in numbers or i.get("uid") in ids]
+        if not hits:
+            sys.exit(f"ERROR: merge {mg['from']} -> {mg['into']} names a pin not in {args.items}.")
+        if len(hits) > 1:
+            hits = [i for i in hits if not left_out(i)] or hits
+        if len(hits) > 1:
+            sys.exit(f"ERROR: merge {mg['from']} -> {mg['into']}: more than one PlanGrid task is #{hits[0]['number']}, "
+                     f"and folding the wrong one in would lose a finding. Give \"{k}\" the uid of the one you mean:\n"
+                     + "\n".join(f"  {label(i)}" for i in hits))
+        return hits[0]
+
+    merges = [dict(mg, into=merge_end(mg, "into"), **{"from": merge_end(mg, "from")}) for mg in merges]
     while merges:
         # a pin that absorbs another goes after it, whatever order they are listed in
-        mg = next((m for m in merges if not any(o["into"] == m["from"] for o in merges)), merges[0])
+        mg = next((m for m in merges if not any(o["into"] is m["from"] for o in merges)), None)
+        if mg is None:
+            sys.exit("ERROR: these merges go in a circle, so every pin in them would leave the report: "
+                     + ", ".join(f"{m['from']['number']} -> {m['into']['number']}" for m in merges))
         merges.remove(mg)
-        into, src_n = mg["into"], mg["from"]
-        if into not in by_num or src_n not in by_num:
-            sys.exit(f"ERROR: merge {src_n} -> {into} names a pin not in {args.items}.")
-        dst, src = by_num[into], by_num[src_n]
+        dst, src = mg["into"], mg["from"]
+        into, src_n = dst["number"], src["number"]
         if not keep_deleted and dst.get("deleted_in_plangrid") and not src.get("deleted_in_plangrid") \
-                and into not in omit_doc and not any(m["from"] == into for m in merges):
+                and not dropped(dst) and not any(m["from"] is dst for m in merges):
             sys.exit(f"ERROR: merge {src_n} -> {into}: PlanGrid deleted #{into} and deleted pins are left out, so "
                      f"#{src_n} would disappear with it. Merge the other way ({into} -> {src_n}), or set "
                      f"deleted_pins to keep.")
         have = {p["uid"] for p in dst["photos"]}
         drops = [d for d in mg.get("drop_photos") or [] if str(d).strip()]
-        for p in src["photos"]:
+        for p in keep_photos(src["photos"], entry_of(dst)):
             title = p.get("title") or ""
             if any(d in title for d in drops):
                 continue
@@ -269,36 +331,37 @@ def main():
             dst["photos"].append(p)
         dst["photos"].sort(key=lambda p: p.get("captured") or "")
         dst["merged_from"] = sorted(set(dst.get("merged_from", []) + [src_n]))
-        omit.add(src_n)
+        absorbed.append(src)
 
-    counts = Counter(i["number"] for i in items if i["number"] not in omit)
-    untold = [i for i in items if counts[i["number"]] > 1 and i.get("uid") not in drafted_uid]
+    shown = [i for i in items if not left_out(i)]
+    counts = Counter(i["number"] for i in shown)
+    untold = [i for i in shown if counts[i["number"]] > 1 and i.get("uid") not in drafted_uid]
     if untold:
         sys.exit("ERROR: more than one PlanGrid task has the same number, so each needs its own drafted entry with "
-                 "its \"uid\". No entry for:\n" + "\n".join(
-                     f"  #{i['number']} uid {i.get('uid')}: {(i.get('description') or '(no note)')[:80]!r}" for i in untold))
-    missing = [i["number"] for i in items if i["number"] not in drafted and i["number"] not in omit]
+                 "its \"uid\". No entry for:\n" + "\n".join(f"  {label(i)}" for i in untold))
+    missing = [i["number"] for i in shown if entry_of(i) is None]
     if missing:
         hint = ""
         if keep_deleted and set(missing) & set(deleted_nums):
             hint = (f" {sorted(set(missing) & set(deleted_nums))} are pins PlanGrid deleted, kept by "
                     f"deleted_pins=keep; draft them, or set deleted_pins back to drop.")
         sys.exit(f"ERROR: no drafted entry for PlanGrid items {missing}. "
-                 f"Every item must be drafted, including undeterminable ones." + hint)
+                 f"Every item must be drafted, including undeterminable ones." + hint
+                 + "".join(f"\n  {label(i)} (no entry for #{i['number']} carries this task's uid)"
+                           for i in shown if entry_of(i) is None and i["number"] in drafted))
 
     master, display_n = [], 0
-    for it in sorted(items, key=lambda x: x["number"]):
+    for it in sorted(shown, key=lambda x: x["number"]):
         num = it["number"]
-        if num in omit:
-            continue
-        d = drafted_uid.get(it.get("uid")) or drafted[num]
+        d = entry_of(it)
         display_n += 1
+        uid = {"uid": it["uid"]} if it.get("uid") else {}
 
         # An empty fill-in page (blank_template.py): every field stays empty so
         # the engineer types into it in Word; nothing reads "N/A".
         if d.get("blank"):
             master.append({
-                "display_number": display_n, "plangrid_ref": f"#{num}", "blank": True,
+                "display_number": display_n, "plangrid_ref": f"#{num}", **uid, "blank": True,
                 "title": "", "description": "", "corrective_action": "", "location": "",
                 "sheet_display": "", "sheet_name": "", "sheet_description": "",
                 "photo_paths": [], "photo_titles": [], "origin": "blank_template",
@@ -332,17 +395,18 @@ def main():
         master.append({
             "display_number": display_n,
             "plangrid_ref": f"#{num}",
+            **uid,
             "title": d["title"],
             "description": d["description"],
-            "corrective_action": ca if protected else capitalize_first(ca),
+            "corrective_action": ca if protected else capitalize_first(sanitize(ca)),
             # PlanGrid room is empty on 100% of pins in this pull. Say so rather
             # than printing a bare "N/A" the reader has to interpret.
             "location": room or ("Not recorded in PlanGrid, see sheet reference" if sheet_name else ""),
             "sheet_display": sheet_display,
             "sheet_name": sheet_name,
             "sheet_description": sheet_desc,
-            "photo_paths": [os.path.basename(p["path"]).split("__")[0] + ".jpg"
-                            for p in it["photos"]],
+            # the name normalize_photos.py writes, whatever the original was called
+            "photo_paths": [f"{p['uid']}.jpg" for p in it["photos"]],
             "photo_titles": [p["title"] for p in it["photos"]],
             "origin": d.get("origin"),
             "confidence": d.get("confidence"),
@@ -394,11 +458,36 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
     json.dump(master, open(args.out, "w", encoding="utf-8"), indent=2)
 
+    # A clip file is named by the number, so with two tasks of one number in the report
+    # nothing says whose drawing it is: neither shows it, as in extract_sheet_clips.py. The entry
+    # stays under another name, so the drawing is back when only one of them is in the report again.
+    dims_path, withheld = os.path.join(os.path.dirname(os.path.abspath(args.out)), "sheet_clip_dims_jpg.json"), []
+    if os.path.isfile(dims_path):
+        with open(dims_path, encoding="utf-8") as fh:
+            dims = json.load(fh)
+        was = dict(dims)
+        for n, c in counts.items():
+            here, aside = f"item_{n}.jpg", f"withheld:item_{n}.jpg"
+            if c > 1 and here in dims:
+                dims[aside] = dims.pop(here)
+            elif c == 1 and aside in dims:
+                dims.setdefault(here, dims.pop(aside))
+        withheld = [n for n, c in sorted(counts.items()) if c > 1 and f"withheld:item_{n}.jpg" in dims]
+        if dims != was:
+            with open(dims_path, "w", encoding="utf-8") as fh:
+                json.dump(dims, fh, indent=1)
+
     origins = {}
     for m in master:
         origins[m["origin"]] = origins.get(m["origin"], 0) + 1
     print(f"wrote {args.out}")
-    print(f"  items          : {len(master)} (omitted {sorted(omit) or 'none'})")
+    omitted = sorted(i["number"] for i in items if left_out(i))
+    print(f"  items          : {len(master)} (omitted {omitted or 'none'})")
+    strays = sorted(omit_uids - uids)
+    if strays:
+        print(f"  omit, not here : {strays} (no task in {args.items} has this uid)")
+    if withheld:
+        print(f"  no pin clip    : {withheld} is two tasks now, and one drawing cannot be matched to either")
     print(f"  photos         : {sum(len(m['photo_paths']) for m in master)}")
     print(f"  origins        : {origins}")
     print(f"  with precedent : {sum(1 for m in master if m['precedent_note'])}")
