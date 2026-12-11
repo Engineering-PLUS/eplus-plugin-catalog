@@ -110,12 +110,17 @@ changed`) and give the user those counts. Only cells the reviewer changed are
 taken. Wording and dropped items go to `data/drafted_items.json`, order and added
 rows to `data/review_sheet.json`, so they survive every later render. An edited
 sheet left in `build/` and never imported is kept as
-`<report>-Review-edited-<time>.xlsx` and named in the finish list.
+`<report>-Review-edited-<time>.xlsx` and named in the finish list. So is a report
+or cover somebody edited in `build/`, before the next render. A sheet made by a
+version before 0.9.19 does not say which cells were changed, so all of its wording
+is taken: read the `note` lines, which name each approved wording it replaced.
 
 Yellow cells editable, grey generated and ignored on import, so photo paths and
 sheet clips cannot be corrupted by editing the sheet. `Include? = N` drops an
 item (so does deleting its row), `Order` (spaced by 10) reorders, a row with no
-PlanGrid ref inserts one, shown as R1, R2 and so on.
+PlanGrid ref inserts one, shown as R1, R2 and so on (to add an item by copying a
+row, clear its ref). When two PlanGrid tasks share a number, the second one's ref
+reads `#7 (2)`.
 Date Recorded and the deleted-in-PlanGrid flag are shown as grey columns. A
 timestamped `.bak.json` is written in `data/` before anything changes.
 
@@ -130,7 +135,9 @@ body (EP number present, building present, dates MM/DD/YYYY, no draft
 warning, no Word-only defects). A PDF is made only when the user asks for one,
 and the run does not offer it. For a stapled one, `scripts/staple_pdf.py
 <cover.pdf> <body.pdf>` replaces the body PDF's blank page 1 with the cover PDF
-once both exist.
+once both exist. `package.py --pdf` delivers the stapled PDF when there is one,
+else the report's PDF with the cover's beside it; if it warns that the PDF is older
+than the report, export (and staple) again first.
 
 ```bash
 python3 scripts/package.py <workspace> "<deliver to>"      # timeout_ms: 600000, never in the background

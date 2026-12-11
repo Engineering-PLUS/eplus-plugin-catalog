@@ -71,10 +71,9 @@ an earlier package.
   set of pins): a fresh run, not a revision. Build a fresh workspace, never
   `--from-package`; `prefill_config.py --project-folder` still reads the client
   profile from that package. The earlier walk's Task Report PDF does not hold
-  the new pins, so treat this run as having none. Deliver with
-  `package.py ... --keep-previous` (and `update_report.py ... --deliver
-  --keep-previous` later): both walks' reports carry the project's name, and
-  without it the earlier walk's report is filed away as an old version. Say in
+  the new pins, so treat this run as having none. Deliver as
+  usual, without `--keep-previous`: the packager sees that the earlier report
+  covers other pins, prints a `kept` line and leaves it. Say in
   the final message that the new report took the next version number and the
   earlier walk's report was left as it is.
 - **The route** is the line `locate_inputs.py` prints; follow it.
@@ -326,7 +325,8 @@ python3 scripts/package.py <workspace> "<deliver to>"
 The one write to the project folder in the run, and it lands as v0.1 with the
 answers in it. The package is built and checked in the workspace and copied
 over only when complete, so a cut-short delivery never leaves a broken file
-in the folder; just run the same command again. It never overwrites. **The
+in the folder; just run the same command again (a file ending in `.part` is an
+unfinished copy, which the next delivery replaces). It never overwrites. **The
 folder keeps only the current version and the inputs**: earlier versions of
 the report already there (body, cover, review sheet) are written into the new
 package under `previous-versions/`, with the versions the earlier package still
@@ -334,12 +334,14 @@ held; the earlier package is replaced (never put inside the new one), and both
 leave the folder only after the new zip is verified. Two lines the packager can
 print are for the user, so pass them on in the final message:
 
-- `kept : ... it is another walk's report`: the folder holds a report of other
-  pins. It stays where it is, next to the new one.
-- `WARNING : ... was edited after it was delivered`: somebody changed the
-  delivered file in Word, and those edits are not in this version. Say so, name
-  the file (it is kept inside the new package), and offer to bring the edits in
-  (`reference/revising.md`, "A reviewed .docx comes back").
+- `kept : ...`: an earlier report stays where it is, next to the new one, because
+  it is another walk's, or because the packager cannot tell it apart or cannot
+  open it. Pass on the reason the line gives.
+- `WARNING : ... was edited after it was delivered`: read the whole line. It says
+  what is missing from this version and what to do about it. Tell the user exactly
+  that, name the file (it is kept inside the new package), and import it only when
+  the line asks for it (`reference/revising.md`, "A reviewed .docx comes back").
+  A line that starts with `note` needs no action.
 
 If the app
 has not allowed deletes in that folder yet, the packager prints `CLEANUP
@@ -387,8 +389,9 @@ python3 scripts/update_report.py --deliver "<newly connected folder>"
 **Several answers go in ONE call**, so the folder gets one new version, not
 one per answer (field result 2026-09-23: a date, then a folder, then a Task
 Report gave three renders and two deliveries a minute apart). A delivery to a
-folder that holds a Task Report PDF uses it automatically when the report has
-no pin clips yet, in the same call. Every `--deliver` tidies the folder as in
+folder that holds a Task Report PDF with a page for at least one of this
+report's pins uses it in the same call while the report has no pin clips.
+Another walk's export is named and not used. Every `--deliver` tidies the folder as in
 section 8, including `CLEANUP PENDING`.
 
 Do not start a worker, re-read references, re-run the data steps or re-draft

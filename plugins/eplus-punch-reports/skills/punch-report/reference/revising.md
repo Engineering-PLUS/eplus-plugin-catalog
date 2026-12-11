@@ -51,6 +51,10 @@ cd <new workspace>/_pipeline && bash scripts/install_deps.sh
 python3 scripts/update_report.py <changes> --deliver
 ```
 
+If `--deliver` stops because the folder holds a newer version, this workspace is an
+old one: rebuild from the newest package and repeat the change there. Add
+`--keep-previous` only when the user wants to go on from the older version.
+
 `locate_inputs.py` names the newest package in the project folder. The package
 supplies the data and decisions; the plugin supplies the scripts (the stamper
 skips the package's `scripts/` on purpose). No smoke test is needed for an
@@ -66,15 +70,22 @@ update; the first run ran it.
   python3 scripts/import_reviewed_docx.py "<reviewed>.docx"
   ```
 
-  It merges the reviewer's title, description and corrective action into
-  `data/drafted_items.json` (a `.bak.json` first); editor notes, merges, dropped
-  pins and every entry it cannot match stay as they are. Items are matched by
-  their photos (**32×32 greyscale pixel signature**, exact, unlike caption
-  timestamps, which collide the moment two photos share a minute), and items
-  without a photo by exact title, then exact description. It names the items it
-  could not match and the photos the reviewer deleted: carry that wording over
-  with `--item N ...`. It is still marked a prototype, so compare every entry it
-  wrote with the reviewed document before you deliver.
+  It takes the titles, descriptions and corrective actions the reviewer changed
+  into `data/drafted_items.json` (a `.bak.json` first) and leaves the rest alone.
+  Each render is on record in `data/printed_wording.json`, so a returned copy of
+  an old version does not put old wording back. A document rendered before 0.9.19
+  has no record: all of its text is taken, and each approved wording it replaces
+  is printed. Items are matched by their photos (exact picture signature), and
+  items without one by title, then description. A photo the reviewer deleted
+  stays out from then on.
+
+  **Act on every line it prints, above all under `NEEDS A DECISION`**, and tell
+  the user what could not be brought in. A photo pasted in Word is saved in
+  `_pipeline/review/` and is not in the next version; the reviewer pastes it
+  again. A removed or changed Editor's Note comes with the command that keeps the
+  change. Never import the same file twice. It is still marked a prototype, so
+  compare every entry it wrote with the reviewed document before you deliver.
+
   Comments come back with `scripts/read_comments.py`;
   apply each with `update_report.py --item N ...`. Deliver once, after the last
   change.
@@ -87,7 +98,10 @@ update; the first run ran it.
   "from": 23, "drop_photos": ["…"]}], "omit": [...]}`. `build_master.py`
   applies merges in memory (photos folded in chronological order, deduped by
   uid, titles matching a `drop_photos` substring dropped, absorbed pin
-  auto-omitted) and leaves out every pin in `omit`. Never mutate `items.json`
+  auto-omitted) and leaves out every pin in `omit`. `into`, `from` and `omit`
+  take PlanGrid numbers, or uids from `data/items.json` when two tasks share a
+  number; a merge on a shared number stops and names both. Rewording a pin that is
+  merged into another does not show: reword the item it went into. Never mutate `items.json`
   to represent a human decision; a re-run of consolidate would erase it.
 - **New site visits need their own Task Report export** for sheet clips (see
   Step 6 in `reference/build-data.md`); do not salvage clips from the previous

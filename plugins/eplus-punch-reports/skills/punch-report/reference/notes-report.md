@@ -72,8 +72,8 @@ form `CLIENT - BUILDING - EP no` fills the cover's client, building and EP
 number; otherwise they show `[MISSING: ...]` and the finish list asks.
 
 To add or correct a note later, edit your notes file and run
-`notes_to_items.py` again: reviewed wording, dropped items and merges are carried
-over, and anything it could not match is printed under `NOT KEPT`. For wording
+`notes_to_items.py` again: reviewed wording, dropped items, merges, removed
+photos and the reviewer's order are carried over, and anything it could not match is printed under `NOT KEPT`. For wording
 alone use `update_report.py --item N ...`. Photos it cannot read (iPhone `.heic`
 among them) are left out and named in the output; say so in the finish list.
 
@@ -81,7 +81,8 @@ among them) are left out and named in the output; say so in the finish list.
 
 As `run-order.md` sections 6 to 8: the paperwork, the draft and the finish
 list, one `AskUserQuestion` for the blocking gaps, the answers in one
-`update_report.py` call, then `package.py` once. A change after delivery is
+`update_report.py` call, then `package.py` once. Another notes walk already in the
+folder is left where it is; no `--keep-previous` is needed. A change after delivery is
 `update_report.py`, as for any report.
 
 Next: `reference/run-order.md`, section 6.

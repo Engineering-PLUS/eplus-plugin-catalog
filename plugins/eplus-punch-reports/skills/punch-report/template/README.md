@@ -42,6 +42,10 @@ its titles, page numbers and entry count after any such edit.
 
 **Bulk edits:** use the review spreadsheet rather than hand-editing the .docx.
 
+The package does not hold the coversheets, so ask Claude to open it with the
+punch-report skill ("change this report"), or rebuild the workspace with the
+plugin's `init_workspace.sh <new folder> --from-package <this zip>`. Then:
+
 ```bash
 cd _pipeline     # after bash scripts/install_deps.sh
 python3 scripts/review_sheet.py import build "<the edited sheet>.xlsx"
@@ -73,5 +77,6 @@ _pipeline/
   data/                  items.json (facts) + drafted_items.json (judgment)
   build/                 everything the renderer reads, plus the rendered .docx, its
                          cover and the review sheet (<report>-Review.xlsx)
-  review/                contact sheets and rendered pages used for checking
+  review/                contact sheets and rendered pages used for checking, and photos
+                         a reviewer pasted in Word that still have to be placed
 ```

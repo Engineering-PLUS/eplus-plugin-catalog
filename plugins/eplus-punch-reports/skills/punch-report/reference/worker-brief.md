@@ -150,8 +150,9 @@ Two things the main thread does after the worker returns, never during:
   choice into `ISSUES-LIST.md`, and puts the choice in the next worker's brief
   under "decisions in force" so it cannot come back. Where no choice is safe,
   the item ships `undetermined` with an Editor's Note and the question joins
-  the finish list; the user answers it after delivery, and the answer is an
-  `update_report.py` call, not another worker.
+  the finish list; the user answers it in the one question round before delivery
+  (`run-order.md`, section 7), and the answer is an `update_report.py` call, not
+  another worker.
 - Handles **Files to remove** once, at the very end of the run. Files in the
   session outputs folder are left alone, the session discards them. In the
   project folder the only removal is the delivery tidy-up `package.py` does

@@ -96,6 +96,8 @@ with no entry fails the build, so undeterminable items get an entry too.
 | `origin` | yes | Where the wording came from. Free text, but use: `authored` (engineer's own description, polished), `photo_inferred`, `notes_matched`, `undetermined`; **`user_reviewed`** (approved in the Step 3.5 review) and **`reviewer_final`** (recovered from a reviewed .docx) are *protected*: never sanitized, never recapitalised, exempt from the voice guard, and the build fails if `sanitize()` would change them. `review_sheet.py import` writes `reviewer_added` for rows it inserts. |
 | `confidence` | yes | `high` / `medium` / `low`, or `reviewer approved` for protected entries. |
 | `field_note` | no | The engineer's verbatim pin note. Never rendered; carried to the master as `field_note_original` for the review spreadsheet. |
+| `uid` | when two tasks share the number | The task's `uid` from `items.json`. |
+| `removed_photos` | no | Uids or file names of photos a reviewer took out; left out of every later render. An empty list through `--edits` brings them back. |
 | `precedent_note` | no | The EPLUS precedent citation, from `get_punch_item`. Rendered inside the Editor's Note box. |
 | `editor_note` | no | Internal note to the reviewer. Rendered in the red Editor's Note box, deleted before issuing. Exempt from the voice rules. |
 | `photo_mode` | no | For photo-less items: `own_photos` (default, blank paste grid), `none` (no grid, no label), `followup` (blank grid; say why in `editor_note`). |
@@ -198,7 +200,11 @@ When `consolidate.py` prints `SHARED NUMBERS`, two different PlanGrid tasks carr
 the same number. Write one entry per task and give each its `"uid"` from
 `data/items.json`, beside `"number"`. `build_master.py` stops until every one of
 them has its own text, because looking them up by number printed one finding
-twice and lost the other.
+twice and lost the other. The same goes when one of the two is a task PlanGrid
+deleted. To reword or drop one of them later, name it with its uid or the review
+sheet's ref: `update_report.py --item "7 (2)" ...`. A plain shared number changes
+nothing and lists both. The `(2)` counts in report order and can move after a drop
+or a reorder; the uid never does.
 
 #### Duplicates are established by data, never by eye
 

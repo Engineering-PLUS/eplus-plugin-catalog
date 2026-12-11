@@ -92,6 +92,9 @@ Do not ask for `detail="full"` in a report run.
    stops itself before the shell's time limit and picks up where it left off.
    Photos that failed with a 403 or 404 have expired links: call `get_tasks`
    again, then rerun it.
+   If `adapt_mcp_pull.py` later prints `PHOTOS UNKNOWN`, call `get_task` for those
+   items, save their photos in `mcp_photo_urls.json`, then run the fetch and the
+   adapt again.
 4. **Only if the fetch reported failures**, recover the missing photos and the
    sheet names from the Task Report PDF:
    ```bash
@@ -250,7 +253,9 @@ a draft may use to call two items a possible duplicate; see
 
 **A Task Report only covers the export window it was generated for.** A
 multi-visit report needs one Task Report export per visit; clips for items from
-an earlier visit are simply absent from a later export. Ask for the missing
+an earlier visit are simply absent from a later export. They keep the clip an
+earlier export gave them and are named in the finish list, because that drawing may
+be out of date. Ask for the missing
 export (a finish-list entry, `update_report.py --task-report`) rather than
 salvaging clips from a previously rendered document.
 
