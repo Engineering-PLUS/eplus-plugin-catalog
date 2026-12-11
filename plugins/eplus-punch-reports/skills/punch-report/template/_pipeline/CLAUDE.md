@@ -36,7 +36,8 @@ default, or `keep`, with a red DELETED IN PLANGRID banner), and
 `python3 scripts/update_report.py --set <key>=<value> | --task-report <pdf> |
 --item N --description "..." | --drop N | --deleted-pins keep ... --deliver`.
 It re-renders, verifies, logs the change in PROCESS-LOG.md and delivers the
-next version. The list of what is still missing is at the top of
+next version. Only the answers to the questions asked right after the delivery, in
+the same run, go into that version: add `--fill-in`. The list of what is still missing is at the top of
 ISSUES-LIST.md (`scripts/finish_list.py` writes it on every render).
 Visit sections, when the report has them, are `visit_sections` or
 `visit_breaks` in `build/report.config.json`. Client-level facts (display
@@ -51,7 +52,7 @@ the next report reads it from there.
 This folder tree was built in the session's own workspace and delivered to the
 project folder as one package (`scripts/package.py`). The project folder itself
 is read-only during a run: inputs are copied in once, every step reads and
-writes here, and the only write back is the final delivery.
+writes here, and only `package.py` copies anything back.
 
 Two reasons, both learned the hard way. Project shares are slow for the
 many-small-file steps (photo normalisation has taken over two minutes on a share
@@ -66,7 +67,7 @@ catching it.
 **To re-run:** `bash <plugin skill>/scripts/init_workspace.sh <fresh workspace>
 --from-package <this package .zip>` unpacks the package and refreshes
 `_pipeline/scripts/` from the plugin in one step; work there, and deliver
-again under a new `output_filename`. Never edit the delivered copy in place,
+again as the next version (`update_report.py --deliver`). Never edit the delivered copy in place,
 and never lay a workspace out by hand.
 
 **Nothing is deleted, moved, or renamed here while a run is in progress**, by

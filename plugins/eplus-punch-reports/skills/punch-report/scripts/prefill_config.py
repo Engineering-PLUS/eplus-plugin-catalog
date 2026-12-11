@@ -5,7 +5,7 @@ prefill_config.py -- fill report.config.json from sources on record, with no que
 Run from the workspace's _pipeline/ after the data steps (data/items.json exists):
 
     python3 scripts/prefill_config.py --project-name "<PlanGrid project name>" \
-        [--version 0.1] [--project-folder <path>] [--building "<cover subtitle>"]
+        [--project-folder <path>] [--building "<cover subtitle>"] [--version 0.1]
 
 The report is built first and finished later (0.9.0), so nothing here waits on
 the user. Every cover and scope fact comes from exactly one of these, and the
@@ -41,6 +41,12 @@ engineer and goes stale quietly (field result 2026-09-23: a run filled the
 client, address, EP number and inspector from a memory note and labelled them
 "the earlier report record"). A value already set by the user is never
 overwritten; --force refills the rest.
+
+The file name is <Project>-Punch-Report-<walk date>-DRAFT-v<N.N>.docx: the date of the
+walk, "<first>-to-<last>" for several, left out when no record states one. So two
+walks in one project folder have two names, each with its own versions. The version
+is the next one for this report in --project-folder (under this name, or under the
+name without a date that 0.9.19 and earlier gave it), else 0.1; --version forces one.
 """
 import argparse
 import collections
@@ -48,6 +54,7 @@ import json
 import os
 import re
 import sys
+import time
 import zipfile
 
 IDENTITY = ("cover_title", "cover_subtitle", "client_display_name", "site_address",
@@ -92,14 +99,23 @@ def split_project_name(name):
 
 def profile_from_package(folder, project_name=""):
     """client-profile.json from the newest *-Punch-Report-*.zip in folder, or {}.
-    A package of this project first: a folder can hold another client's report too."""
+    A package of this project first: a folder can hold another client's report too. Newest is the one
+    delivered last, whichever walk it is: that is where a fact was last corrected."""
+    from package import DELIVERIES
+
+    def delivered(path):
+        try:
+            with zipfile.ZipFile(path) as z:         # the date inside survives a copied or synced folder
+                return time.mktime((*z.getinfo(DELIVERIES).date_time, 0, 0, -1))
+        except (KeyError, OSError, ValueError, OverflowError, zipfile.BadZipFile):
+            return os.path.getmtime(path)
     best = None
     for f in os.listdir(folder):
         m = re.search(r"-DRAFT-v(\d+)\.(\d+)(?:-\d+)?\.zip$", f, re.I)
         if m:
             p = os.path.join(folder, f)
             same = bool(project_name) and f.lower().startswith(slug(project_name).lower() + "-punch-report-")
-            key = (same, int(m.group(1)), int(m.group(2)), os.path.getmtime(p))
+            key = (same, delivered(p), int(m.group(1)), int(m.group(2)))
             if best is None or key > best[0]:
                 best = (key, p)
     if not best:
@@ -129,7 +145,7 @@ def main():
     ap.add_argument("--project-name", default="",
                     help="the PlanGrid project name (list_projects / the pull); default: the Task Report header")
     ap.add_argument("--building", default="", help="the cover subtitle, only if a source on record states it")
-    ap.add_argument("--version", default=None, help="draft version for the file name, from locate_inputs.py")
+    ap.add_argument("--version", default=None, help="force the draft version in the file name; default: the next one for this report in --project-folder")
     ap.add_argument("--project-folder", default="", help="connected project folder (reads its client-profile.json)")
     ap.add_argument("--pipeline", default=".")
     ap.add_argument("--force", action="store_true", help="refill fields not set by the user")
@@ -185,7 +201,8 @@ def main():
 
     # PlanGrid facts
     put("cover_title", project_name, "plangrid")
-    pin_dates = sorted({str(i.get("created_at") or "")[:10] for i in items if i.get("created_at")})
+    from update_report import pin_days
+    pin_dates = pin_days(items, str(cfg.get("deleted_pins") or "").lower() == "keep")
     put("inspection_date", (pin_dates if len(pin_dates) > 1 else (pin_dates[0] if pin_dates else "")), "plangrid")
 
     # Client-level facts: the profile first, then the project name and the
@@ -228,22 +245,38 @@ def main():
         cfg["deleted_pins"] = "drop"
         sources["deleted_pins"] = "default"
 
-    # File name: <Project>-Punch-Report-DRAFT-v<version>.docx; the version comes
-    # from the project folder's own deliveries (locate_inputs.py), never memory.
+    # File name: <Project>-Punch-Report-<walk date>-DRAFT-v<version>.docx; the version
+    # comes from the project folder's own deliveries, never memory. Until 0.9.19 the name
+    # had no date, and two walks in one folder differed only in their version.
+    from package import base_of, folder_name, last_name, versions_here, with_walk
     out = str(cfg.get("output_filename") or "")
-    if missing(out) or args.version or args.force:
+    fresh = missing(out)
+    if fresh or args.version or args.force:
         stem = slug(project_name or cfg.get("cover_title") or "")
         # "v0.1" and "0.1" both mean 0.1 (field result 2026-09-23: locate_inputs.py
         # prints "v0.1", and passing that on made "...-DRAFT-vv0.1.docx")
         ver = (args.version or "").strip().lstrip("vV") or (
             re.search(r"-DRAFT-v(\d+\.\d+)", out).group(1) if re.search(r"-DRAFT-v(\d+\.\d+)", out) else "0.1")
         cfg["output_filename"] = f"{stem}-Punch-Report-DRAFT-v{ver}.docx"
+        cfg["walk_in_name"] = True
+    if cfg.get("walk_in_name"):
+        cfg["output_filename"] = with_walk(cfg["output_filename"], cfg.get("inspection_date"))
+    moved = not fresh and base_of(cfg["output_filename"]) != base_of(out)
+    if (fresh or moved and not last_name(ws)) and not args.version and os.path.isdir(args.project_folder or ""):
+        have = versions_here(args.project_folder, cfg["output_filename"], ws)
+        if have:
+            a, b = max(have)
+            cfg["output_filename"] = re.sub(r"-DRAFT-v\d+\.\d+", f"-DRAFT-v{a}.{b + 1}", cfg["output_filename"])
     if args.project_folder:
-        cfg["delivery_folder"] = os.path.basename(os.path.normpath(args.project_folder))
+        cfg["delivery_folder"] = folder_name(args.project_folder) or os.path.basename(os.path.normpath(args.project_folder))
 
     cfg["fact_sources"] = sources
+    sheet = os.path.join(pipe, "build", base_of(out) + "-Review.xlsx")
     with open(cfg_path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
+    if os.path.isfile(sheet):
+        from review_sheet import follow_name
+        follow_name(os.path.join(pipe, "build"), sheet)
 
     print(f"config       : {os.path.relpath(cfg_path, pipe)}  ->  {cfg['output_filename']}")
     for key in IDENTITY + ("cover_mode", "deleted_pins"):

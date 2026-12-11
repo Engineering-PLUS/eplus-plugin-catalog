@@ -198,7 +198,7 @@ fi
 OUT=$("$PY" -c "import json,sys; print(json.load(open(sys.argv[1], encoding='utf-8')).get('output_filename') or '')" "$BUILD/report.config.json")
 case "$OUT" in
     ""|*"<"*) echo "ERROR: report.config.json has no report file name yet (output_filename is '$OUT')." >&2
-              echo "       Run: $PY scripts/prefill_config.py --project-name \"<project>\" --version <N.N>, then render again." >&2
+              echo "       Run: $PY scripts/prefill_config.py --project-name \"<project>\", then render again." >&2
               exit 1 ;;
 esac
 # Fails loudly on an em/en dash or a voice-rule violation.

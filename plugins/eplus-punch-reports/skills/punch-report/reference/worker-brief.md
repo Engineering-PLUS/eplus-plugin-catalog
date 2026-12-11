@@ -145,13 +145,13 @@ Two things the main thread does after the worker returns, never during:
 
 - **Settles every Open question before the next worker starts, without asking
   the user mid-run.** A worker cannot be resumed, and the user has usually
-  walked away (build first, ask last). The main thread decides each question
+  walked away (build, deliver, then ask). The main thread decides each question
   from house policy and the `run-order.md` defaults, writes the question and the
   choice into `ISSUES-LIST.md`, and puts the choice in the next worker's brief
   under "decisions in force" so it cannot come back. Where no choice is safe,
   the item ships `undetermined` with an Editor's Note and the question joins
-  the finish list; the user answers it in the one question round before delivery
-  (`run-order.md`, section 7), and the answer is an `update_report.py` call, not
+  the finish list; the user answers it in the one question round after the delivery
+  (`run-order.md`, section 8), and the answer is an `update_report.py` call, not
   another worker.
 - Handles **Files to remove** once, at the very end of the run. Files in the
   session outputs folder are left alone, the session discards them. In the

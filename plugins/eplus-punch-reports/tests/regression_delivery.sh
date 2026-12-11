@@ -168,7 +168,7 @@ from smoke_fixture import *
 import shutil, time
 from openpyxl import load_workbook
 w = WS(3); r = w.render(); assert r.returncode == 0, r.stdout[-2000:] + r.stderr
-xl = os.path.join(w.build, "CTX2-Punch-Report-Review.xlsx")
+xl = os.path.join(w.build, "CTX2-Punch-Report-2026-08-27-Review.xlsx")
 early = os.path.join(w.root, "early.xlsx"); shutil.copyfile(xl, early)      # a second reviewer's copy of the same export
 def edit(p, fn):
     wb = load_workbook(p); ws = wb["Punch items"]; fn(ws, [c.value for c in ws[1]]); wb.save(p)
@@ -362,7 +362,7 @@ for a in ([], ["--force"]):
     c = w.cfg(); assert (c["client_display_name"], c["site_address"], c["ep_project_no"]) == ("ServerFarm", ["1 Main St,", "Houston, TX"], "27625"), (a, c)
 jd(p, {}); r = w.py("prefill_config.py", "--force"); assert w.cfg()["client_display_name"] == "ServerFarm" and w.cfg()["cover_title"], w.cfg()
 # a folder with two clients' packages: this project's own package supplies the profile
-for stem, who in (("CTX2-Punch-Report-DRAFT-v0.1", "Right Client"), ("OTHER-Punch-Report-DRAFT-v0.9", "Someone Else")):
+for stem, who in (("CTX2-Punch-Report-2026-08-27-DRAFT-v0.1", "Right Client"), ("OTHER-Punch-Report-DRAFT-v0.9", "Someone Else")):
     with zipfile.ZipFile(os.path.join(w.proj, stem + ".zip"), "w") as z: z.writestr("client-profile.json", json.dumps({"client_display_name": who}))
 w = WS(1, root=w.root, name="two", facts=False); r = w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)
 assert w.cfg()["client_display_name"] == "Right Client", r.stdout + r.stderr
@@ -438,10 +438,10 @@ jd(os.path.join(w.build, "master_report_items.json"), master)
 for v in ("0.1", "0.2", "0.10"):
     for f in os.listdir(w.build):
         if f.endswith(".docx"): os.remove(os.path.join(w.build, f))
-    wr(os.path.join(w.build, f"CTX2-Punch-Report-DRAFT-v{v}.docx"), "x"); r = w.py("run_record.py"); assert r.returncode == 0, r.stderr
+    wr(os.path.join(w.build, f"CTX2-Punch-Report-2026-08-27-DRAFT-v{v}.docx"), "x"); r = w.py("run_record.py"); assert r.returncode == 0, r.stderr
     for f in ("ISSUES-LIST.md", "PROCESS-LOG.md", "LESSONS-LEARNED.md"):
         assert rd(os.path.join(w.pipe, f)).splitlines()[0].endswith(f"CTX2 v{v}"), (v, f, rd(os.path.join(w.pipe, f)).splitlines()[0])
-    readme = rd(os.path.join(w.ws, "README.md")); assert set(re.findall(r"CTX2-Punch-Report-DRAFT-v([\d.]+)\.docx", readme)) == {v} and "**The draft.** 2 items, 0 photos" in readme, (v, readme[:700])
+    readme = rd(os.path.join(w.ws, "README.md")); assert set(re.findall(r"CTX2-Punch-Report-2026-08-27-DRAFT-v([\d.]+)\.docx", readme)) == {v} and "**The draft.** 2 items, 0 photos" in readme, (v, readme[:700])
 assert "### Round 1, <date>" in rd(os.path.join(w.pipe, "PROCESS-LOG.md")), "the walk date became the review round's date"
 PYCHECK
 
@@ -453,7 +453,7 @@ jd(os.path.join(w.build, "master_report_items.json"), [{"plangrid_ref": f"#{n}",
 jd(os.path.join(w.pipe, "data", "triage.json"), {"missing_photos": [[2, "uid9"], [77, "gone"]], "not_in_pull": [13, 14], "shared_numbers": [3]})
 r = w.py("finish_list.py"); assert r.returncode == 0, r.stdout + r.stderr
 f = jl(os.path.join(w.build, "finish.json")); got = {e["what"]: e["detail"] for e in f["blocking"] + f["review"]}
-assert "#1 IMG_0104.heic" in got["Photos that could not be read"] and "#2 " in got["Photos missing from the pull"] and "77" not in got["Photos missing from the pull"], got
+assert "#1 IMG_0104.heic" in got["iPhone photos that could not be read"] and "JPG" in got["iPhone photos that could not be read"] and "#2 " in got["Photos missing from the pull"] and "77" not in got["Photos missing from the pull"], got
 assert "#13, #14" in got["Pins you asked for that are not here"] and "#3" in got["Two PlanGrid tasks with one number"], got
 PYCHECK
 
@@ -476,7 +476,7 @@ root = tempfile.mkdtemp(); a = WS(3, root=root, name="a"); r = a.deliver(); asse
 b = WS(3, root=root, name="b"); r = b.upd("--set", "inspector=Jo Field", "--version", "0.2", "--deliver", b.proj, "--keep-previous"); assert r.returncode == 0, r.stdout + r.stderr
 for k in (1, 2):
     r = b.upd("--item", "1", "--description", f"Wording {k}.", "--deliver", b.proj); assert r.returncode == 0, (k, r.stdout[-1500:] + r.stderr)
-assert "CTX2-Punch-Report-DRAFT-v0.4.zip" in os.listdir(b.proj), os.listdir(b.proj)
+assert "CTX2-Punch-Report-2026-08-27-DRAFT-v0.4.zip" in os.listdir(b.proj), os.listdir(b.proj)
 mp = os.path.join(b.build, "master_report_items.json"); m = jl(mp); m[1]["date_recorded"] = ""; jd(mp, m)
 r = b.py("finish_list.py"); assert r.returncode == 0, r.stderr
 f = jl(os.path.join(b.build, "finish.json")); got = {e["what"]: e["detail"] for e in f["blocking"] + f["review"]}
@@ -539,7 +539,7 @@ def sheet(p, fn=None):
 
 
 def review_of(w):
-    return os.path.join(w.build, "CTX2-Punch-Report-Review.xlsx")
+    return os.path.join(w.build, w.cfg()["output_filename"].split("-DRAFT-v")[0] + "-Review.xlsx")
 
 
 def aside(w):
@@ -683,21 +683,22 @@ def walk(root, name, ver, day, notes, room="MMR-A"):
     ok_(w.py("notes_to_items.py", "data/notes_items.json", "--photos", ph)); ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--version", ver, "--project-folder", w.proj))
     if not day: w.cfg(inspection_date="2026-09-01")
     ok_(w.render()); return w
+N = lambda day, ver, ext=".zip": "CTX2-Punch-Report-" + (day + "-" if day else "") + "DRAFT-v" + ver + ext
 one = [("Open box", "The box is open."), ("Dust", "Dust on the rack.")]; two = [("Loose tray", "The tray is loose."), ("No label", "Panel has no label.")]
 for days in (("2026-09-01", "2026-09-02"), ("2026-09-01", "2026-09-01"), ("", "")):
     root = tempfile.mkdtemp(); a = walk(root, "first", "0.1", days[0], one); ok_(a.py("package.py", a.ws, a.proj))
     b = walk(root, "second", "0.2", days[1], two, "MMR-B"); o = ok_(b.py("package.py", b.ws, b.proj))
-    have = os.listdir(a.proj); assert {"CTX2-Punch-Report-DRAFT-v0.1.zip", "CTX2-Punch-Report-DRAFT-v0.1.docx", "CTX2-Punch-Report-DRAFT-v0.2.zip"} <= set(have) and "another walk" in o, (days, have, o)
+    have = os.listdir(a.proj); assert {N(days[0], "0.1"), N(days[0], "0.1", ".docx"), N(days[1], "0.2")} <= set(have) and (days[0] != days[1] or "another walk" in o), (days, have, o)
     assert days[0] != days[1] or "nothing else tells the two apart" in o, o                      # one day, other words: kept, and said
     # ... and the second walk's own revision replaces its own package only
     ok_(b.upd("--item", "1", "--title", "Very loose tray", "--description", "Reworded in full.", "--deliver", b.proj)); have = os.listdir(a.proj)
-    assert "CTX2-Punch-Report-DRAFT-v0.1.zip" in have and "CTX2-Punch-Report-DRAFT-v0.2.zip" not in have and "CTX2-Punch-Report-DRAFT-v0.3.zip" in have, (days, have)
+    assert N(days[0], "0.1") in have and N(days[1], "0.2") not in have and N(days[1], "0.3") in have, (days, have)
 # the same words in another room are another finding
 root = tempfile.mkdtemp(); a = walk(root, "first", "0.1", "2026-09-01", one[:1]); ok_(a.py("package.py", a.ws, a.proj)); b = walk(root, "second", "0.2", "2026-09-01", one[:1], "MMR-B")
-ok_(b.py("package.py", b.ws, b.proj)); assert "CTX2-Punch-Report-DRAFT-v0.1.zip" in os.listdir(a.proj), os.listdir(a.proj)
+ok_(b.py("package.py", b.ws, b.proj)); assert "CTX2-Punch-Report-2026-09-01-DRAFT-v0.1.zip" in os.listdir(a.proj), os.listdir(a.proj)
 # a package nobody can open is not deleted with whatever it holds
-wr(os.path.join(b.proj, "CTX2-Punch-Report-DRAFT-v0.1.zip"), "not a zip"); o = ok_(b.upd("--item", "1", "--title", "Y", "--deliver", b.proj))
-assert "CTX2-Punch-Report-DRAFT-v0.1.zip" in os.listdir(b.proj) and "cannot be opened" in o, o
+wr(os.path.join(b.proj, "CTX2-Punch-Report-2026-09-01-DRAFT-v0.1.zip"), "not a zip"); o = ok_(b.upd("--item", "1", "--title", "Y", "--deliver", b.proj))
+assert "CTX2-Punch-Report-2026-09-01-DRAFT-v0.1.zip" in os.listdir(b.proj) and "cannot be opened" in o, o
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "package.py: a PlanGrid pin with no note, reworded in full, is still the same report (connector and Task Report route)" \
@@ -707,7 +708,7 @@ for uid, n in (("8f0c1f", 1), ("pdftask-1", 0)):
     w = WS(2, photos=n); p = os.path.join(w.pipe, "data", "items.json"); i = jl(p); i[0].update(uid=uid, description=""); jd(p, i); ok_(w.render()); ok_(w.deliver())
     i = jl(p); i[1]["status"] = "closed"; i[1]["description"] = "note 2 amended"; jd(p, i)                # a later pull, not the same file
     o = ok_(w.deliver("--item", "1", "--title", "All new", "--description", "All new words.", "--corrective-action", "New."))
-    assert sorted(os.listdir(w.proj)) == [f"CTX2-Punch-Report-DRAFT-v0.2{t}" for t in ("-Cover.docx", ".docx", ".zip")], (uid, os.listdir(w.proj), o)
+    assert sorted(os.listdir(w.proj)) == [f"CTX2-Punch-Report-2026-08-27-DRAFT-v0.2{t}" for t in ("-Cover.docx", ".docx", ".zip")], (uid, os.listdir(w.proj), o)
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "package.py --replace: an edited cover, body or review sheet in the folder is kept in the package and named" \
@@ -715,14 +716,14 @@ PYCHECK
 from smoke_fixture import *
 import shutil
 w = WS(2); ok_(w.render()); pk = lambda *a: ok_(w.py("package.py", w.ws, w.proj, "--replace", "--review-sheet", *a)); pk()
-stem = "CTX2-Punch-Report-DRAFT-v0.1"; z = os.path.join(w.proj, stem + ".zip"); cover = os.path.join(w.proj, stem + "-Cover.docx"); sh = os.path.join(w.proj, "CTX2-Punch-Report-Review.xlsx")
+stem = "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1"; z = os.path.join(w.proj, stem + ".zip"); cover = os.path.join(w.proj, stem + "-Cover.docx"); sh = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-Review.xlsx")
 assert not [n for n in names(z) if n.startswith("previous-versions/")]
 word(cover, cover + ".x", ("</w:body>", "<w:p><w:r><w:t>Client logo line</w:t></w:r></w:p></w:body>")); os.replace(cover + ".x", cover)
 sheet(sh, lambda ws, h, at: ws.cell(row=at["#1"], column=h.index("Title") + 1, value="Typed in the folder"))
 with open(cover, "rb") as f: c = f.read()
 with open(sh, "rb") as f: s = f.read()
 ok_(w.upd("--item", "2", "--title", "Small change")); o = pk()
-assert inzip(z, f"previous-versions/{stem}-Cover.docx") == c and inzip(z, "previous-versions/CTX2-Punch-Report-Review.xlsx") == s, names(z)
+assert inzip(z, f"previous-versions/{stem}-Cover.docx") == c and inzip(z, "previous-versions/CTX2-Punch-Report-2026-08-27-Review.xlsx") == s, names(z)
 assert "-Cover.docx was edited after it was delivered" in o and "copy the edits" in o and "Review.xlsx was edited after it was delivered" in o, o
 # the next --replace neither loses them nor repeats them, and a folder copy nobody touched is not called changed
 o = pk(); assert inzip(z, f"previous-versions/{stem}-Cover.docx") == c and len([n for n in names(z) if n.startswith("previous-versions/")]) == 2 and "was edited" not in o and "was changed" not in o, (names(z), o)
@@ -734,7 +735,7 @@ PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "package.py: a cover edited in Word is named at the next version, one only saved again is not" || bad "package.py edited cover check failed"
 from smoke_fixture import *
-w = WS(1); ok_(w.render()); ok_(w.deliver()); cover = lambda v: os.path.join(w.proj, f"CTX2-Punch-Report-DRAFT-v{v}-Cover.docx")
+w = WS(1); ok_(w.render()); ok_(w.deliver()); cover = lambda v: os.path.join(w.proj, f"CTX2-Punch-Report-2026-08-27-DRAFT-v{v}-Cover.docx")
 # what a plain save in Word does: the text box fallback is rewritten and the pictures get other names
 with zipfile.ZipFile(cover("0.1")) as z: parts = {n: z.read(n) for n in z.namelist()}
 hit = 0
@@ -754,7 +755,7 @@ PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "package.py: a copy cut short replaces nothing, and the next try still has every earlier version" || bad "package.py cut-short copy check failed"
 from smoke_fixture import *
-w = WS(1); ok_(w.render()); ok_(w.deliver()); ok_(w.deliver("--item", "1", "--title", "Two")); z = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.2.zip")
+w = WS(1); ok_(w.render()); ok_(w.deliver()); ok_(w.deliver("--item", "1", "--title", "Two")); z = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.zip")
 prev = [n for n in names(z) if n.startswith("previous-versions/CTX2")]; assert len(prev) == 2, names(z)
 with open(z, "rb") as f: good = f.read()
 # the copy into the folder fails half way: a full disk, a dropped share
@@ -785,9 +786,9 @@ PYCHECK
 "$PY" - <<'PYCHECK' 2>&1 && ok "package.py: edits that were imported are not called missing; a file edited again, and comments, still are named" \
     || bad "package.py, imported edits check failed"
 from smoke_fixture import *
-w = WS(2, photos=1); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); f = lambda v, t=".docx": os.path.join(w.proj, f"CTX2-Punch-Report-DRAFT-v{v}{t}")
+w = WS(2, photos=1); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); f = lambda v, t=".docx": os.path.join(w.proj, f"CTX2-Punch-Report-2026-08-27-DRAFT-v{v}{t}")
 word(f("0.1"), f("0.1") + "x", ("Condition 1 is open.", "Reviewed wording.")); os.replace(f("0.1") + "x", f("0.1"))
-sh = os.path.join(w.proj, "CTX2-Punch-Report-Review.xlsx"); sheet(sh, lambda ws, h, at: ws.cell(row=at["#2"], column=h.index("Title") + 1, value="From the sheet"))
+sh = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-Review.xlsx"); sheet(sh, lambda ws, h, at: ws.cell(row=at["#2"], column=h.index("Title") + 1, value="From the sheet"))
 ok_(w.py("import_reviewed_docx.py", f("0.1"))); ok_(w.py("review_sheet.py", "import", "build", sh)); o = ok_(w.deliver())
 assert "Reviewed wording." in text_of(f("0.2")) and "From the sheet" in text_of(f("0.2")), "the import did not reach v0.2"
 assert "NOT in this version" not in o and o.count("those edits were imported") == 2, o
@@ -805,7 +806,7 @@ from smoke_fixture import *
 import docx, shutil
 w = WS(3, photos=1); d = w.draft(); p = os.path.join(w.pipe, "data", "items.json"); items = jl(p); items[2]["photos"] = []; jd(p, items)
 for k, e in enumerate(d["items"]): e["editor_note"] = f"Check note {k + 1}."
-d["items"][1]["precedent_note"] = "EP-100."; w.draft(d); ok_(w.render()); ok_(w.deliver()); one = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx")
+d["items"][1]["precedent_note"] = "EP-100."; w.draft(d); ok_(w.render()); ok_(w.deliver()); one = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx")
 doc = docx.Document(one); pic = os.path.join(w.root, "phone.jpg"); photo(pic, 999, (300, 400))
 grid = [t for t in doc.tables if not t._tbl.xpath(".//pic:pic") and "EDITOR" not in "".join(c.text for r in t.rows for c in r.cells) and len(t.rows) == 1][-1]
 grid.rows[0].cells[0].paragraphs[0].add_run().add_picture(pic, width=2000000)
@@ -820,7 +821,7 @@ saved = [f for f in os.listdir(os.path.join(w.pipe, "review")) if not f.startswi
 ok_(w.render()); what, _ = finish(w); assert saved[0] in what["Photos pasted in Word"] and "Title 3" in what["Photos pasted in Word"], what
 ok_(w.upd("--item", "1", "--editor-note", "", "--no-render")); o = ok_(w.deliver()); warn = next(l for l in o.splitlines() if "v0.1.docx was edited" in l)
 assert "left open" in warn and "pasted a photo" in warn and "Ask the client" in warn and "#1" not in warn, warn            # #1 was settled, the rest was not
-z = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.2.zip"); assert "_pipeline/review/" + saved[0] in names(z), names(z)
+z = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.zip"); assert "_pipeline/review/" + saved[0] in names(z), names(z)
 os.remove(os.path.join(w.pipe, "review", saved[0])); ok_(w.render()); assert "Photos pasted in Word" not in finish(w)[0]
 PYCHECK
 
@@ -842,7 +843,7 @@ PYCHECK
 from smoke_fixture import *
 import shutil
 w = WS(4, photos=1); ok_(w.render()); old = word(w.docx(), os.path.join(w.root, "back from Jo.docx"), ("Condition 2 is open.", "Changed in Word."), ("Condition 3 is open.", "Word says three."))
-pristine = os.path.join(w.root, "CTX2-Punch-Report-DRAFT-v0.1.docx"); shutil.copyfile(w.docx(), pristine); first = jl(os.path.join(w.pipe, "data", "printed_wording.json"))
+pristine = os.path.join(w.root, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"); shutil.copyfile(w.docx(), pristine); first = jl(os.path.join(w.pipe, "data", "printed_wording.json"))
 ok_(w.upd("--version", "0.2", "--item", "1", "--description", "Newer wording.")); ok_(w.upd("--item", "3", "--description", "Newer three."))
 o = ok_(w.py("import_reviewed_docx.py", old)); by = {e["number"]: e["description"] for e in w.draft()["items"]}
 assert by == {1: "Newer wording.", 2: "Changed in Word.", 3: "Word says three.", 4: "Condition 4 is open."}, by
@@ -900,7 +901,7 @@ assert len(got) == 3 and all(f in o for f in got) and o.count("WARNING") >= 3, (
 body = next(f for f in got if f.endswith(".docx") and "Cover" not in f); assert "Typed in Word." in text_of(os.path.join(w.build, body)) and "Typed in Word." not in text_of(w.docx())
 what, _ = finish(w); assert body in what["A report edited in Word was set aside"] and "A cover edited in Word was set aside" in what, what
 ok_(w.render()); assert aside(w) == got, "an untouched render was set aside"
-o = ok_(w.deliver("--version", "0.2")); z = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.2.zip"); assert {"_pipeline/build/" + f for f in got} <= set(names(z)), names(z)
+o = ok_(w.deliver("--version", "0.2")); z = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.zip"); assert {"_pipeline/build/" + f for f in got} <= set(names(z)), names(z)
 # a workspace rebuilt from that package: the set-aside files are newer and are still not the deliverables
 new = WS(root=w.root, name="again", stamp=False); r = subprocess.run([BASH, "init_workspace.sh", new.ws, "--from-package", z], cwd=HERE, capture_output=True, text=True); ok_(r)
 for f in got: os.utime(os.path.join(new.build, f))
@@ -908,28 +909,28 @@ o = ok_(new.py("package.py", new.ws, new.proj, "--review-sheet")); assert "-edit
 assert not [f for f in os.listdir(new.proj) if "-edited-" in f], os.listdir(new.proj)
 ok_(new.py("import_reviewed_docx.py", "build/" + body)); ok_(new.render()); assert "Typed in Word." in text_of(new.docx()) and "A report edited in Word was set aside" not in finish(new)[0]
 # v0.1's render edited after v0.2 took over is still somebody's work
-p = os.path.join(w.build, "CTX2-Punch-Report-DRAFT-v0.1.docx"); word(p, p + "x", ("Condition 2 is open.", "Late edit.")); os.replace(p + "x", p); ok_(w.render()); assert len(aside(w)) == 4, aside(w)
+p = os.path.join(w.build, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"); word(p, p + "x", ("Condition 2 is open.", "Late edit.")); os.replace(p + "x", p); ok_(w.render()); assert len(aside(w)) == 4, aside(w)
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "update_report.py: an older chat does not deliver over a newer version; two walks in one folder are not held up" \
     || bad "update_report.py, newer version in the folder failed"
 from smoke_fixture import *
 w = WS(2, photos=1); ok_(w.render()); ok_(w.deliver())
-b = WS(root=w.root, name="later", stamp=False); ok_(subprocess.run([BASH, "init_workspace.sh", b.ws, "--from-package", os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.zip")], cwd=HERE, capture_output=True, text=True))
-ok_(b.deliver("--item", "1", "--description", "Approved in the second chat.")); before = (sorted(os.listdir(w.proj)), w.draft(), w.cfg()); assert "CTX2-Punch-Report-DRAFT-v0.2.zip" in before[0], before[0]
+b = WS(root=w.root, name="later", stamp=False); ok_(subprocess.run([BASH, "init_workspace.sh", b.ws, "--from-package", os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.zip")], cwd=HERE, capture_output=True, text=True))
+ok_(b.deliver("--item", "1", "--description", "Approved in the second chat.")); before = (sorted(os.listdir(w.proj)), w.draft(), w.cfg()); assert "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.zip" in before[0], before[0]
 r = w.deliver("--item", "2", "--title", "First chat again"); o = out_of(r); assert r.returncode and "--from-package" in o and "v0.2" in o and (sorted(os.listdir(w.proj)), w.draft(), w.cfg()) == before, o
 assert "newer than this version" in ok_(w.py("package.py", w.ws, w.proj, "--dry-run"))
-# another walk took v0.3: the second chat's report goes on as v0.4, and the walk stays
+# another walk is there under its own date: the second chat's report goes on as its own v0.3, and the walk stays
 c = WS(2, photos=0, root=w.root, name="walk2", day="2026-11-05", first=40); ok_(c.py("prefill_config.py", "--project-name", "CTX2", "--version", "0.3")); ok_(c.render()); ok_(c.deliver())
-o = ok_(b.deliver("--item", "2", "--title", "Goes on")); have = os.listdir(w.proj); assert {"CTX2-Punch-Report-DRAFT-v0.4.zip", "CTX2-Punch-Report-DRAFT-v0.3.zip"} <= set(have) and "CTX2-Punch-Report-DRAFT-v0.2.zip" not in have, (have, o)
+o = ok_(b.deliver("--item", "2", "--title", "Goes on")); have = os.listdir(w.proj); assert {"CTX2-Punch-Report-2026-08-27-DRAFT-v0.3.zip", "CTX2-Punch-Report-2026-11-05-DRAFT-v0.3.zip"} <= set(have) and "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.zip" not in have, (have, o)
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "update_report.py: the version follows this report's own files; --deliver with --no-render is refused" \
     || bad "update_report.py, version step failed"
 from smoke_fixture import *
-w = WS(1); ok_(w.render()); wr(os.path.join(w.proj, "CTX2-RFI-DRAFT-v3.2.docx"), "x"); wr(os.path.join(w.proj, "CTX2-Punch-Report-North-DRAFT-v7.1.docx"), "x"); ok_(w.deliver())
+w = WS(1); ok_(w.render()); wr(os.path.join(w.proj, "CTX2-RFI-DRAFT-v3.2.docx"), "x"); wr(os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-North-DRAFT-v7.1.docx"), "x"); ok_(w.deliver())
 before = (w.cfg(), sorted(os.listdir(w.proj))); r = w.deliver("--no-render", "--set", "ep_project_no=27625"); assert r.returncode and "--no-render" in out_of(r) and (w.cfg(), sorted(os.listdir(w.proj))) == before, out_of(r)
-ok_(w.deliver("--item", "1", "--title", "A")); assert "CTX2-Punch-Report-DRAFT-v0.2.docx" in os.listdir(w.proj), os.listdir(w.proj)
+ok_(w.deliver("--item", "1", "--title", "A")); assert "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.docx" in os.listdir(w.proj), os.listdir(w.proj)
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "update_report.py: the delivery folder is this session's own, never another session's" || bad "update_report.py, session folder failed"
@@ -1000,7 +1001,7 @@ one = lambda k, text: {"title": f"T{k}", "description": text, "photos": [f"{k}.j
 notes = [one(1, "Box \u2013 open."), one(2, "Dust on it."), one(3, "No label.")]
 def run(entries): jd(nj, {"items": entries}); return ok_(w.py("notes_to_items.py", nj, "--photos", ph))
 run(notes); ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--version", "0.1", "--project-folder", w.proj)); ok_(w.render())
-x, old, v = (os.path.join(w.root, n) for n in ("x.xlsx", "old.xlsx", "CTX2-Punch-Report-DRAFT-v0.1.docx")); shutil.copyfile(review_of(w), x); shutil.copyfile(w.docx(), v)
+x, old, v = (os.path.join(w.root, n) for n in ("x.xlsx", "old.xlsx", "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx")); shutil.copyfile(review_of(w), x); shutil.copyfile(w.docx(), v)
 run([one(0, "Added later.")] + notes); ok_(w.upd("--item", "3", "--description", "Dust, reworded since.")); start = w.draft()
 text = lambda: {m["title"]: m["description"] for m in w.master()}; was = text()
 def fill(p): sheet(p, lambda ws, h, at: (ws.cell(row=at["#1"], column=h.index("Description") + 1, value="Box is wide open."), ws.cell(row=at["#3"], column=1, value="N")))
@@ -1025,14 +1026,14 @@ PYCHECK
 from smoke_fixture import *
 import shutil
 from openpyxl import load_workbook
-w = twins(); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx"); x = os.path.join(w.root, "x.xlsx"); shutil.copyfile(review_of(w), x)
+w = twins(); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"); x = os.path.join(w.root, "x.xlsx"); shutil.copyfile(review_of(w), x)
 word(v, v + ".x", ("The ground bar is missing.", "The ground bar is absent."), ("Condition 4 is open.", "Four reworded.")); os.replace(v + ".x", v)
 ok_(w.upd("--drop", "A", "--no-render")); o = ok_(w.py("import_reviewed_docx.py", v)); assert "does not show" in o and "--restore A" in o and "#4: the reviewer" not in o, o
 keep = os.path.join(w.root, "v1.docx"); shutil.copyfile(v, keep); o = ok_(w.deliver()); assert "points were left open" in o and "--restore A" in o, o
 sys.path.insert(0, HERE); from package import imported_from; assert imported_from(w.ws, keep)
 ok_(w.upd("--restore", "A")); assert imported_from(w.ws, keep) == [], imported_from(w.ws, keep)         # restored: settled
 # an edited v0.1 saved into the folder after v0.2 replaced it is named, not filed away without a word
-word(os.path.join(w.build, "CTX2-Punch-Report-DRAFT-v0.2.docx"), os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx"), ("Condition 1 is open.", "One, edited late."))
+word(os.path.join(w.build, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.docx"), os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"), ("Condition 1 is open.", "One, edited late."))
 o = ok_(w.deliver()); assert "v0.1.docx was edited after it was delivered" in o, o
 assert [m["description"] for m in w.master() if m.get("uid") == "A"] == ["The ground bar is absent."], rows(w)
 # an item merged into another: a plain shared number means the one still in the report, an edit to the merged one says it does not show
@@ -1088,7 +1089,7 @@ PYCHECK
 "$PY" - <<'PYCHECK' 2>&1 && ok "reviewed .docx: a date, a sheet, a caption, the order of photos or items and a visit title changed in Word are named, not called imported" \
     || bad "reviewed .docx, changes outside the wording failed"
 from smoke_fixture import *
-w = WS(4, photos=2); w.cfg(visit_breaks=[{"before": 1, "title": "Site Visit 1"}]); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx"); x = doc_xml(v)
+w = WS(4, photos=2); w.cfg(visit_breaks=[{"before": 1, "title": "Site Visit 1"}]); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"); x = doc_xml(v)
 assert "NEEDS A DECISION" not in ok_(w.py("import_reviewed_docx.py", v, "--report-map"))                        # nothing touched, nothing to decide
 paras = re.findall(r"<w:p[ >](?:(?!</w:p>).)*</w:p>", x, re.S); heads = [m.start() for m in re.finditer(r"<w:p>(?:(?!</w:p>).)*?<w:pStyle w:val=\"Heading1\"/>", x, re.S)]; assert len(heads) == 5, len(heads)
 pics = re.findall(r"<w:drawing>(?:(?!</w:drawing>).)*</w:drawing>", x[heads[1]:heads[2]], re.S); assert len(pics) == 2
@@ -1113,7 +1114,7 @@ PYCHECK
 "$PY" - <<'PYCHECK' 2>&1 && ok "reviewed .docx: tracked deletions and moves count as made, Word's own hyphen is a hyphen, no added paragraph is lost" \
     || bad "reviewed .docx, tracked changes or added paragraphs failed"
 from smoke_fixture import *
-w = WS(3, photos=2); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx"); x = doc_xml(v)
+w = WS(3, photos=2); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"); x = doc_xml(v)
 who = 'w:id="900" w:author="R/S" w:date="2026-09-01T00:00:00Z"'; runs = re.findall(r"<w:r>(?:(?!</w:r>).)*<w:drawing>(?:(?!</w:drawing>).)*</w:drawing></w:r>", x[x.index("Condition 1 is open."):], re.S)
 par = lambda t: next(p for p in re.findall(r"<w:p>(?:(?!</w:p>).)*</w:p>", x, re.S) if f">{t}<" in p); p0, p1, p2 = par("Condition 1 is open."), par("Condition 2 is open."), par("Close 2.")
 more = lambda p, old, *new: p + "".join(p.replace(old, n) for n in new)
@@ -1142,20 +1143,23 @@ import shutil
 from openpyxl import load_workbook
 def start():
     w = WS(2, photos=1); ok_(w.render()); out = os.path.join(w.root, "outputs"); os.makedirs(out); ok_(w.upd("--deliver", out))
-    for t in (".docx", "-Cover.docx"): shutil.copyfile(os.path.join(out, "CTX2-Punch-Report-DRAFT-v0.1" + t), os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1" + t))
-    return w, os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx")
+    for t in (".docx", "-Cover.docx"): shutil.copyfile(os.path.join(out, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1" + t), os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1" + t))
+    return w, os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx")
 said = lambda o: [l for l in o.splitlines() if l.startswith(("WARNING", "note  ")) and "v0.1" in l]
-w, v = start(); o = ok_(w.deliver("--item", "2", "--title", "Two")); assert not said(o) and "moved       : CTX2-Punch-Report-DRAFT-v0.1.docx" in o, o         # untouched: nothing to say
+w, v = start(); o = ok_(w.deliver("--item", "2", "--title", "Two")); assert not said(o) and "moved       : CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx" in o, o         # untouched: nothing to say
 w, v = start(); word(v, v + "x", ("Close 1.", "REVIEWER: bond it.")); os.replace(v + "x", v); o = ok_(w.deliver("--item", "2", "--title", "Two"))
 assert len(said(o)) == 1 and "v0.1.docx was edited after it was delivered, and those edits are NOT in this version" in said(o)[0], o
-# rendered again here under the same name since, so this copy is not the one that was delivered: no claim either way
-w, v = start(); ok_(w.upd("--item", "1", "--description", "Reworded here.")); o = ok_(w.deliver("--version", "0.2")); assert len(said(o)) == 1 and "nobody can tell whether CTX2-Punch-Report-DRAFT-v0.1.docx was edited" in said(o)[0], o
-w, v = start(); b = v.replace(w.proj, w.build); os.remove(b); os.remove(b[:-5] + "-Cover.docx"); w.cfg(output_filename="CTX2-Punch-Report-DRAFT-v0.2.docx"); ok_(w.render()); o = ok_(w.py("package.py", w.ws, w.proj))
+# rendered again here under the same name since: the record of what was delivered still knows the file
+w, v = start(); ok_(w.upd("--item", "1", "--description", "Reworded here.")); o = ok_(w.deliver("--version", "0.2")); assert not said(o), o
+# a workspace of 0.9.18 and before has no such record, so this copy may not be the one that was delivered: no claim either way
+def start(was=start): w, v = was(); os.remove(os.path.join(w.pipe, "data", "deliveries.json")); return w, v
+w, v = start(); ok_(w.upd("--item", "1", "--description", "Reworded here.")); o = ok_(w.deliver("--version", "0.2")); assert len(said(o)) == 1 and "nobody can tell whether CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx was edited" in said(o)[0], o
+w, v = start(); b = v.replace(w.proj, w.build); os.remove(b); os.remove(b[:-5] + "-Cover.docx"); w.cfg(output_filename="CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.docx"); ok_(w.render()); o = ok_(w.py("package.py", w.ws, w.proj))
 assert len(said(o)) == 2 and all("nobody can tell" in l and "previous-versions/" in l for l in said(o)), o
 # a review sheet from 0.9.18 carries no copy of its own values
 w = WS(2); ok_(w.render()); p = review_of(w); wb = load_workbook(p); del wb["_exported"]; wb.save(p); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); q = os.path.join(w.proj, os.path.basename(p)); shutil.copyfile(q, q + "x")
-w.cfg(output_filename="CTX2-Punch-Report-DRAFT-v0.2.docx"); ok_(w.render()); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run")); assert "Review.xlsx was" not in o, o
-sheet(q, lambda ws, h, at: ws.cell(row=at["#1"], column=h.index("Title") + 1, value="Typed")); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run")); assert "nobody can tell whether CTX2-Punch-Report-Review.xlsx" in o, o
+w.cfg(output_filename="CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.docx"); ok_(w.render()); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run")); assert "Review.xlsx was" not in o, o
+sheet(q, lambda ws, h, at: ws.cell(row=at["#1"], column=h.index("Title") + 1, value="Typed")); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run")); assert "nobody can tell whether CTX2-Punch-Report-2026-08-27-Review.xlsx" in o, o
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "reviewed .docx: an item built by a chain of merges takes its new words; one merged in Word is named with all of them" \
@@ -1186,7 +1190,7 @@ for f in ('replace', 'rename', 'remove', 'unlink'): deny(f)
 import package
 sys.exit(package.main())"""], cwd=w.pipe, env=ENV, capture_output=True, text=True); return ok_(r)
 left = lambda: {f: os.path.getsize(os.path.join(w.proj, f)) for f in os.listdir(w.proj) if f.endswith(".part")}
-o = pkg(); assert list(left().values()) == [0] and "CLEANUP" not in o and zipfile.is_zipfile(os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.zip")), (left(), o)
+o = pkg(); assert list(left().values()) == [0] and "CLEANUP" not in o and zipfile.is_zipfile(os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.zip")), (left(), o)
 ok_(w.upd("--version", "0.2")); o = pkg("--replace"); o = pkg("--replace"); assert left() and not any(left().values()), left(); ask = o.split("  ----")[1]
 p2 = [f for f in left() if "v0.2" in f]; assert p2 and all(f"- {f} (a leftover of the copying" in ask for f in p2), (p2, o)
 n = int(re.search(r"only these (\d+) file", ask)[1]); assert n == len(re.findall(r"^  - ", ask, re.M)), ask
@@ -1316,7 +1320,7 @@ PYCHECK
 "$PY" - <<'PYCHECK' 2>&1 && ok "reviewed .docx: the point for a deleted item is settled by the command it prints, one at a time; a cleaned dash is nobody's change" \
     || bad "reviewed .docx, deleted item or cleaned dash failed"
 from smoke_fixture import *
-w = WS(4, photos=1); d = w.draft(); d["items"][1].update(description="Cabinets 10\u201312 \u2014 open."); d["items"][0]["corrective_action"] = "close it \u2014 now."; w.draft(d); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx")
+w = WS(4, photos=1); d = w.draft(); d["items"][1].update(description="Cabinets 10\u201312 \u2014 open."); d["items"][0]["corrective_action"] = "close it \u2014 now."; w.draft(d); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx")
 def cut(items): items[0] = items[0].replace("Title 1", "Title one"); del items[2:]
 os.replace(back(w, cut, v), v); o = ok_(w.py("import_reviewed_docx.py", v)); assert len(points(o)) == 2 and "--drop 3\n" in o and "--drop 4\n" in o, o
 assert o.split("wording changed: ")[1].splitlines()[0] == "#1 title", o
@@ -1331,7 +1335,7 @@ from smoke_fixture import *
 sys.path.insert(0, HERE); import package as pk
 def text(p):
     with open(p, "rb") as f: return pk.report_text(f.read())
-def start(): w = WS(2, photos=1); ok_(w.render()); ok_(w.deliver()); return w, os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx")
+def start(): w = WS(2, photos=1); ok_(w.render()); ok_(w.deliver()); return w, os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx")
 para = lambda t: f"<w:p><w:r><w:t>{t}</w:t></w:r></w:p>"
 front = ("<w:body>", "<w:body>" + para("OUR OWN COVER, J. Smith")); foot = lambda v: {"word/footer1.xml": doc_xml(v, "word/footer1.xml").replace("Technology System Punch List", "STACK Punch List").encode()}
 w, v = start(); was = text(v)
@@ -1341,12 +1345,12 @@ note = next(p for p in re.findall(r"<w:p>(?:(?!</w:p>).)*</w:p>", x, re.S) if "D
 assert text(saved) == was, (text(saved)[3], was[3])
 for name, subs, add, want in (("page 1", [front], None, "page 1 or the contents page was changed: new 'OUR OWN COVER, J. Smith'"), ("footer", [], foot, "the header or footer was changed: new"),
                               ("picture", [("<w:body>", "<w:body><w:p><w:r><w:drawing></w:drawing></w:r></w:p>")], None, "1 picture(s) where there were 0")):
-    w, v = start(); word(v, v + "x", *subs, add=add and add(v)); os.replace(v + "x", v); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-DRAFT-v0.2"))
+    w, v = start(); word(v, v + "x", *subs, add=add and add(v)); os.replace(v + "x", v); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2"))
     line = next(l for l in o.splitlines() if "v0.1.docx was edited" in l); assert line.startswith("WARNING") and "page 1, on the contents page or in the header or footer is NOT in this version" in line and "import_reviewed" not in line, (name, o)
     o = ok_(w.py("import_reviewed_docx.py", v)); assert len(points(o)) == 1 and want in points(o)[0], (name, o)
     line = next(l for l in ok_(w.deliver()).splitlines() if "v0.1.docx was edited" in l); assert line.startswith("WARNING") and want in line and "so this version has them" not in line, (name, line)
 # together with a reworded item: both are said, before the import and after it
-w, v = start(); word(v, v + "x", front, ("Condition 1 is open.", "One reworded.")); os.replace(v + "x", v); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-DRAFT-v0.2")); assert "import_reviewed_docx.py" in o and "page 1, on the contents page" in o, o
+w, v = start(); word(v, v + "x", front, ("Condition 1 is open.", "One reworded.")); os.replace(v + "x", v); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2")); assert "import_reviewed_docx.py" in o and "page 1, on the contents page" in o, o
 ok_(w.py("import_reviewed_docx.py", v)); o = ok_(w.deliver()); assert "OUR OWN COVER" in o and "so this version has them" not in o and "One reworded." in text_of(w.docx()), o
 # v0.1 compared with its own footer, not with that of a later render with the same items
 w, v = start(); ok_(w.upd("--version", "0.2", "--set", "client_display_name=STACK")); o = ok_(w.py("import_reviewed_docx.py", v)); assert not points(o), o
@@ -1396,10 +1400,10 @@ PYCHECK
 "$PY" - <<'PYCHECK' 2>&1 && ok "review sheet: an Include? that is neither yes nor no stops the import, is named, and counts as an edit" \
     || bad "review sheet, Include? check failed"
 from smoke_fixture import *
-w = WS(4); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); p = os.path.join(w.proj, "CTX2-Punch-Report-Review.xlsx"); before = w.draft()
+w = WS(4); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); p = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-Review.xlsx"); before = w.draft()
 put = lambda *v: sheet(p, lambda ws, h, at: [ws.cell(row=at[f"#{k}"], column=1, value=x) for k, x in enumerate(v, 1)])
 put("Delete", "X", "n/a", "Y"); r = w.py("review_sheet.py", "import", "build", p); o = out_of(r); assert r.returncode and w.draft() == before and all(t in o for t in ("#1: Include? says 'Delete'", "#2: Include? says 'X'", "#3: Include? says 'n/a'")) and "#4" not in o, o
-put("Y", "Y", "Y", "Remove"); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-DRAFT-v0.2")); assert "Review.xlsx was edited after it was delivered, and those edits are NOT in this version" in o, o
+put("Y", "Y", "Y", "Remove"); o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2")); assert "Review.xlsx was edited after it was delivered, and those edits are NOT in this version" in o, o
 put("yes", "", "no", "n"); ok_(w.py("review_sheet.py", "import", "build", p)); assert w.draft()["omit"] == [3, 4], w.draft()["omit"]
 PYCHECK
 
@@ -1424,8 +1428,8 @@ PYLIB
 "$PY" - <<'PYCHECK' 2>&1 && ok "review sheet: findings typed on the legend rows under the list come in like any other, and count as an edit" \
     || bad "review sheet, legend rows failed"
 from smoke_fixture import *
-w = WS(3); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); p = os.path.join(w.proj, "CTX2-Punch-Report-Review.xlsx"); new = ["Missing Firestop", "Broken Window", "Wet Floor", "Loose Lug"]
-dry = lambda: ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-DRAFT-v0.2")); assert "Review.xlsx was" not in dry(), dry()      # a legend nobody typed on is no edit
+w = WS(3); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); p = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-Review.xlsx"); new = ["Missing Firestop", "Broken Window", "Wet Floor", "Loose Lug"]
+dry = lambda: ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2")); assert "Review.xlsx was" not in dry(), dry()      # a legend nobody typed on is no edit
 def put(ws, h, at):
     last = max(r for k, r in at.items() if k); assert str(ws.cell(row=last + 2, column=1).value).startswith("Yellow"), "the legend moved"
     for k, t in enumerate(new[only:], 1 + only): typed_row(ws, last + k, None, None, None, t, t + " at the north door.", "Fix it.")
@@ -1450,12 +1454,12 @@ from smoke_fixture import *
 sys.path.insert(0, HERE); from package import imported_from
 def start():
     w = WS(3, photos=1); ok_(w.render()); sheet(review_of(w), lambda ws, h, at: ws.append(["Y", 25, None, "Missing Firestop", "No firestop at the door.", "Seal it."])); ok_(w.py("review_sheet.py", "import", "build", review_of(w))); ok_(w.deliver())
-    assert [m["plangrid_ref"] for m in w.master()] == ["#1", "#2", "R1", "#3"]; return w, os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx")
+    assert [m["plangrid_ref"] for m in w.master()] == ["#1", "#2", "R1", "#3"]; return w, os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx")
 w, v = start(); assert not points(ok_(w.py("import_reviewed_docx.py", back(w, lambda items: None, v)))), "an untouched row is a point"
 os.replace(back(w, lambda items: items.pop(2), v), v); o = ok_(w.py("import_reviewed_docx.py", v)); assert len(points(o)) == 1 and "R1, 'Missing Firestop'" in points(o)[0] and "Include? = N" in points(o)[0], o
 line = next(l for l in ok_(w.deliver()).splitlines() if "v0.1.docx was edited" in l); assert "left open" in line and "R1, 'Missing Firestop'" in line and "so this version has them" not in line, line
 sheet(review_of(w), lambda ws, h, at: ws.cell(row=at["R1"], column=1, value="N")); ok_(w.py("review_sheet.py", "import", "build", review_of(w)))
-import glob; z = [f for f in glob.glob(os.path.join(w.proj, "*.zip"))]; kept = os.path.join(w.root, "v1.docx"); open(kept, "wb").write(inzip(z[0], "previous-versions/CTX2-Punch-Report-DRAFT-v0.1.docx")); assert imported_from(w.ws, kept) == [], imported_from(w.ws, kept)
+import glob; z = [f for f in glob.glob(os.path.join(w.proj, "*.zip"))]; kept = os.path.join(w.root, "v1.docx"); open(kept, "wb").write(inzip(z[0], "previous-versions/CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx")); assert imported_from(w.ws, kept) == [], imported_from(w.ws, kept)
 w, v = start(); o = ok_(w.py("import_reviewed_docx.py", back(w, lambda items: items.insert(0, items.pop(2)), v))); assert len(points(o)) == 1 and "another order: R1, #1, #2, #3" in points(o)[0], o
 PYCHECK
 
@@ -1475,13 +1479,13 @@ def metafile(v): return word(v, v + "x", add={media(v, 1): b"\x01\x00\x00\x00 no
 def shift(v): x = doc_xml(v); a, b = [m[0] for m in re.finditer(r"<w:r>(?:(?!</w:r>).)*<w:drawing>(?:(?!</w:drawing>).)*</w:drawing></w:r>", x[x.index("Condition 1 is open."):], re.S)][1:3]; return word(v, v + "x", (a, ""), (b, b + a))
 def turned(v): x = doc_xml(v); a, b = re.findall(r"<w:drawing>(?:(?!</w:drawing>).)*</w:drawing>", x[x.index("Condition 1 is open."):], re.S)[:2]; return word(v, v + "x", (x, x.replace(a, "\0").replace(b, a).replace("\0", b)))
 for fn, want in ((better, "NOT in this version"), (shift, "NOT in this version"), (turned, "NOT in this version"), (squeezed, None), (metafile, "its photos could not be compared")):
-    w = WS(2, photos=2); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx"); os.replace(fn(v), v)
-    o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-DRAFT-v0.2")); line = [l for l in o.splitlines() if "v0.1.docx was" in l]
+    w = WS(2, photos=2); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"); os.replace(fn(v), v)
+    o = ok_(w.py("package.py", w.ws, w.proj, "--dry-run", "--name", "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2")); line = [l for l in o.splitlines() if "v0.1.docx was" in l]
     assert (line and line[0].startswith("WARNING") and want in line[0]) if want else not any(l.startswith("WARNING") for l in line), (fn.__name__, o)
     b = w.docx(); os.replace(fn(b), b); o = ok_(w.upd("--set", "ep_project_no=EP-123")); kept = jl(os.path.join(w.build, "rendered.json"))["aside"]
     assert [a["edited"] for a in kept] == [bool(want)] and ("The new report does not have those edits" in o) == bool(want) and ("A report edited in Word was set aside" in finish(w)[0]) == bool(want), (fn.__name__, kept, o)
 # after the import the replaced photo is named, and the delivery does not say that all of it came over
-w = WS(2, photos=2); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx"); os.replace(better(v), v); ok_(w.py("import_reviewed_docx.py", v)); o = ok_(w.deliver()); assert "left open" in o and "a replaced or retouched one" in o and "so this version has them" not in o, o
+w = WS(2, photos=2); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"); os.replace(better(v), v); ok_(w.py("import_reviewed_docx.py", v)); o = ok_(w.deliver()); assert "left open" in o and "a replaced or retouched one" in o and "so this version has them" not in o, o
 PYCHECK
 
 "$PY" - <<'PYCHECK' 2>&1 && ok "the commands the imports print can be run as printed: line breaks, \$1, quotes and backticks arrive as they were" \
@@ -1528,7 +1532,7 @@ sys.path.insert(0, HERE); from package import imported_from
 def merge(items):                                         # item 2 keeps its first photo and gets the second one of item 3, which goes
     keep, out = cells(items[1]); got = cells(items[2])[1]; items[1] = items[1].replace(out, got); del items[2]
 for first in (True, False):                              # the photos taken out before the merge is written down, or after it
-    w = WS(3, photos=2); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx"); os.replace(back(w, merge, v), v); o = ok_(w.py("import_reviewed_docx.py", v)); p = points(o)
+    w = WS(3, photos=2); ok_(w.render()); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"); os.replace(back(w, merge, v), v); o = ok_(w.py("import_reviewed_docx.py", v)); p = points(o)
     assert len(p) == 2 and '"merges": [{"into": 2, "from": 3}]' in p[0] and "photo(s) p2x1 of #2 and photo(s) p3x0 of #3" in p[1], o
     run = lambda: as_printed(w, p[1], "To keep them out: update_report.py ", "\n")
     if first: run()
@@ -1555,7 +1559,7 @@ PYCHECK
 from smoke_fixture import *
 def three(**draft): w = alike(bare=(2, 3, 4), deliver=False, **draft); d = w.draft(); [e.update(description="Cable tray labels are missing.") for e in d["items"][1:]]; w.draft(d); ok_(w.render()); return w
 sys.path.insert(0, HERE); from package import imported_from
-w = three(); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx"); d = w.draft(); d["merges"] = [{"into": 2, "from": 3}]; w.draft(d); ok_(w.render()); os.replace(back(w, lambda items: items.pop(3), v), v)
+w = three(); ok_(w.deliver()); v = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx"); d = w.draft(); d["merges"] = [{"into": 2, "from": 3}]; w.draft(d); ok_(w.render()); os.replace(back(w, lambda items: items.pop(3), v), v)
 o = ok_(w.py("import_reviewed_docx.py", v)); assert "which one the reviewer took out cannot be told" in o, o; assert len(imported_from(w.ws, v)) == 1, "settled by a merge from before"
 ok_(w.upd("--drop", "4", "--no-render")); assert imported_from(w.ws, v) == [], imported_from(w.ws, v)
 # no record of the render: its stamp and its name are gone
@@ -1569,7 +1573,7 @@ PYCHECK
 cat >> "$SMOKE_LIB/smoke_fixture.py" <<'PYLIB'
 
 
-def rebuilt(w, name, zipname="CTX2-Punch-Report-DRAFT-v0.1.zip", src=None):
+def rebuilt(w, name, zipname="CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.zip", src=None):
     """A new chat: a workspace made from the package in the project folder."""
     n = WS(root=w.root, name=name, stamp=False)
     ok_(subprocess.run([BASH, "init_workspace.sh", n.ws, "--from-package", src or os.path.join(w.proj, zipname)], cwd=HERE, capture_output=True, text=True))
@@ -1649,7 +1653,7 @@ PYCHECK
     || bad "two chats at one version failed"
 from smoke_fixture import *
 import io
-V = "CTX2-Punch-Report-DRAFT-v"; have = lambda w: sorted(os.listdir(w.proj))
+V = "CTX2-Punch-Report-2026-08-27-DRAFT-v"; have = lambda w: sorted(os.listdir(w.proj))
 def stops(w, *a):
     before = (have(w), w.draft(), w.cfg()); r = w.deliver("--item", "1", "--title", "Old chat", *a); assert r.returncode and "another chat delivered" in out_of(r) and "--from-package" in out_of(r) and (have(w), w.draft(), w.cfg()) == before, out_of(r)
     r = w.py("package.py", w.ws, w.proj, *[x for x in a if x == "--replace"]); assert r.returncode and "nothing was delivered: the folder already holds" in out_of(r) and have(w) == before[0], out_of(r)
@@ -1678,7 +1682,7 @@ PYCHECK
 "$PY" - <<'PYCHECK' 2>&1 && ok "package.py delivers no report from before the last change: an import, an answer, a failed render or a call that stopped" \
     || bad "package.py, report from before the last change failed"
 from smoke_fixture import *
-V = "CTX2-Punch-Report-DRAFT-v0.1"
+V = "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1"
 pkg = lambda w: w.py("package.py", w.ws, w.proj, "--replace")
 def stale(w, what): before = {f: os.path.getmtime(os.path.join(w.proj, f)) for f in os.listdir(w.proj)}; r = pkg(w); assert r.returncode and "from before the last changes" in out_of(r) and before == {f: os.path.getmtime(os.path.join(w.proj, f)) for f in os.listdir(w.proj)}, (what, out_of(r))
 def fresh(w, what, words=""): ok_(w.render()); o = ok_(pkg(w)); assert words in text_of(os.path.join(w.proj, V + ".docx")), what; return o
@@ -1722,7 +1726,7 @@ PYCHECK
 "$PY" - <<'PYCHECK' 2>&1 && ok "package.py --replace stopped by a file open in Word: the next try calls no file edited that nobody edited" \
     || bad "package.py --replace, second try failed"
 from smoke_fixture import *
-stem = "CTX2-Punch-Report-DRAFT-v0.1"
+stem = "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1"
 def locked(w, name):
     r = subprocess.run([sys.executable, "-c", f"""
 import os, shutil, sys
@@ -1753,7 +1757,224 @@ r = w.upd("--task-report", p); o = out_of(r); assert r.returncode and "damaged o
 o = ok_(w.upd("--task-report", p, "--item", "1", "--description", "Words of the user.")); assert "was not used" in o and "Traceback" not in o and not os.path.exists(mine) and "Words of the user." in text_of(w.docx()), o
 ok_(w.py("package.py", w.ws, w.proj)); assert any("Words of the user." in text_of(os.path.join(w.proj, f)) for f in os.listdir(w.proj) if f.endswith("v0.1.docx"))
 # it reached the workspace some other way
-wr(mine, rd(p)); o = ok_(w.deliver("--set", "ep_project_no=27625")); assert "WARNING: no drawing could be cut from PlanGrid Task Report.pdf" in o and "CTX2-Punch-Report-DRAFT-v0.2.zip" in os.listdir(w.proj) and "Drawing pin clips" in finish(w)[1], (o, finish(w))
+wr(mine, rd(p)); o = ok_(w.deliver("--set", "ep_project_no=27625")); assert "WARNING: no drawing could be cut from PlanGrid Task Report.pdf" in o and "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.zip" in os.listdir(w.proj) and "Drawing pin clips" in finish(w)[1], (o, finish(w))
+PYCHECK
+
+# --- 0.9.20: the walk date in the name, the answers in the delivered version ---------------------
+"$PY" - <<'PYCHECK' 2>&1 && ok "file name: the walk date, first to last for several, none when unknown; each walk counts its own versions; the profile delivered last" \
+    || bad "walk date in the file name failed"
+from smoke_fixture import *
+import shutil
+pre = lambda w, *a: ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj, *a)) and w.cfg()["output_filename"]
+blank = lambda w: w.cfg(output_filename="<PROJECT>-Punch-Report-DRAFT-v0.1.docx", walk_in_name=None, inspection_date="", fact_sources={})
+w = WS(2); assert w.cfg()["output_filename"] == "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx", w.cfg()
+ok_(w.render()); ok_(w.deliver("--set", "inspector=First Walker"))
+# the same walk, built anew: the next version of the same report. Another walk: a name and a v0.1 of its own
+blank(w); assert pre(w) == "CTX2-Punch-Report-2026-08-27-DRAFT-v0.2.docx", w.cfg()["output_filename"]
+c = WS(2, root=w.root, name="walk2", day="2026-11-05", first=40, facts=False); blank(c); assert pre(c) == "CTX2-Punch-Report-2026-11-05-DRAFT-v0.1.docx", c.cfg()["output_filename"]
+ok_(c.render()); o = ok_(c.deliver("--set", "inspector=Second Walker")); have = sorted(os.listdir(w.proj))
+assert have == sorted(f"CTX2-Punch-Report-{d}-DRAFT-v0.1{t}" for d in ("2026-08-27", "2026-11-05") for t in (".docx", "-Cover.docx", ".zip")), (have, o)
+# the profile for the next report is the one delivered last: a fact corrected on an earlier walk's report counts
+ok_(w.render()); ok_(w.deliver("--set", "client_display_name=Right Client")); e = WS(1, root=w.root, name="walk3", day="2026-12-01", first=80); assert e.cfg()["inspector"] == "First Walker" and e.cfg()["client_display_name"] == "Right Client", (e.cfg()["inspector"], sorted(os.listdir(w.proj)))
+# several days, a given version, no date at all, and a re-run that leaves the version alone
+it = os.path.join(e.pipe, "data", "items.json"); i = jl(it); jd(it, i + [dict(i[0], number=81, uid="x81", created_at="2026-12-03T08:00:00"), dict(i[0], number=82, uid="x82", created_at="2026-12-02T08:00:00")])
+blank(e); assert pre(e) == "CTX2-Punch-Report-2026-12-01-to-2026-12-03-DRAFT-v0.1.docx", e.cfg()["output_filename"]
+assert pre(e, "--version", "v0.7") == "CTX2-Punch-Report-2026-12-01-to-2026-12-03-DRAFT-v0.7.docx" and pre(e).endswith("v0.7.docx"), e.cfg()["output_filename"]
+jd(it, [dict(x, created_at=None) for x in i]); blank(e); assert pre(e) == "CTX2-Punch-Report-DRAFT-v0.1.docx", e.cfg()["output_filename"]
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "file name: a report without a date from 0.9.19 keeps its name when revised, is continued when built anew, and stays when it is another walk's" \
+    || bad "reports named before 0.9.20 failed"
+from smoke_fixture import *
+import shutil
+def legacy(n=2, known=True, **k):
+    w = WS(n, **k); w.cfg(output_filename="CTX2-Punch-Report-DRAFT-v0.3.docx"); c = w.cfg(); c.pop("walk_in_name"); jd(os.path.join(w.build, "report.config.json"), c); ok_(w.render()); ok_(w.deliver())
+    if not known:                                     # a package of 0.9.18 does not say whose it is
+        z = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.3.zip"); a = zipfile.ZipFile(z); b = zipfile.ZipFile(z + "x", "w")
+        for m in a.namelist():
+            if not m.endswith("deliveries.json"): b.writestr(m, a.read(m))
+        a.close(); b.close(); os.replace(z + "x", z)
+    return w
+w = legacy(); n = WS(root=w.root, name="new", stamp=False); ok_(subprocess.run([BASH, "init_workspace.sh", n.ws, "--from-package", os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.3.zip")], cwd=HERE, capture_output=True, text=True))
+ok_(n.deliver("--set", "inspection_date=2026-08-27, 2026-08-28")); assert sorted(os.listdir(w.proj)) == [f"CTX2-Punch-Report-DRAFT-v0.4{t}" for t in ("-Cover.docx", ".docx", ".zip")], os.listdir(w.proj)
+for known in (True, False):
+    w = legacy(known=known); n = WS(2, root=w.root, name="anew", facts=False); ok_(n.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)); ok_(n.render()); o = ok_(n.deliver())
+    assert sorted(os.listdir(w.proj)) == [f"CTX2-Punch-Report-2026-08-27-DRAFT-v0.4{t}" for t in ("-Cover.docx", ".docx", ".zip")], (known, os.listdir(w.proj), o)
+    assert {"previous-versions/CTX2-Punch-Report-DRAFT-v0.3.docx", "previous-versions/CTX2-Punch-Report-DRAFT-v0.3-Cover.docx"} <= set(names(os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-DRAFT-v0.4.zip")))
+    w = legacy(known=known); n = WS(2, root=w.root, name="walk2", day="2026-11-05", first=2, facts=False); ok_(n.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)); ok_(n.render()); ok_(n.deliver()); ok_(n.deliver("--item", "2", "--title", "Two"))
+    assert {"CTX2-Punch-Report-DRAFT-v0.3.docx", "CTX2-Punch-Report-DRAFT-v0.3.zip", "CTX2-Punch-Report-2026-11-05-DRAFT-v0.2.zip"} <= set(os.listdir(w.proj)), (known, os.listdir(w.proj))
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "update_report.py --fill-in: the answers go into the delivered version; a copy somebody changed or opened is left and the next version is made" \
+    || bad "update_report.py --fill-in failed"
+from smoke_fixture import *
+import shutil
+D = "CTX2-Punch-Report-2026-08-27-DRAFT-v"; three = lambda v: sorted(D + v + t for t in (".docx", "-Cover.docx", ".zip")); have = lambda w: sorted(os.listdir(w.proj))
+def start(): w = WS(2, photos=1); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj)); return w
+fill = lambda w, *a: ok_(w.deliver("--fill-in", *a))
+w = start(); o = fill(w, "--set", "ep_project_no=27625", "--item", "1", "--description", "Answered."); z = os.path.join(w.proj, D + "0.1.zip")
+assert have(w) == three("0.1") and "WARNING" not in o and "CLEANUP" not in o and "Answered." in text_of(os.path.join(w.proj, D + "0.1.docx")) and "27625" in text_of(os.path.join(w.proj, D + "0.1-Cover.docx")), (have(w), o)
+assert not [f for f in names(z) if f.startswith("previous-versions/")] and "ep_project_no=27625" in rd(os.path.join(w.pipe, "PROCESS-LOG.md")), names(z)
+fill(w, "--item", "2", "--title", "Again"); assert have(w) == three("0.1"), have(w)                             # asked twice, still one version
+ok_(w.deliver("--item", "2", "--title", "A later change")); assert have(w) == three("0.2") and "previous-versions/" + D + "0.1.docx" in names(os.path.join(w.proj, D + "0.2.zip")), have(w)
+fill(w, "--item", "2", "--title", "Filled"); assert have(w) == three("0.2") and "previous-versions/" + D + "0.1.docx" in names(os.path.join(w.proj, D + "0.2.zip")), have(w)   # v0.1 is still there
+# somebody typed in the delivered file, or on its cover
+for tail, was, typed in ((".docx", "Condition 2 is open.", "Typed by the user."), ("-Cover.docx", "TBD", "SOON")):
+    w = start(); p = os.path.join(w.proj, D + "0.1" + tail); x = doc_xml(p); assert was in x
+    with zipfile.ZipFile(p) as a, zipfile.ZipFile(p + "x", "w") as b:
+        for m in a.namelist(): b.writestr(m, x.replace(was, typed) if m == "word/document.xml" else a.read(m))
+    os.replace(p + "x", p); o = fill(w, "--item", "1", "--description", "Answered."); kept = "previous-versions/" + D + "0.1" + tail
+    assert have(w) == three("0.2") and "was changed since it was delivered" in o and "NOT in this version" in o or "without those edits" in o, o
+    with zipfile.ZipFile(os.path.join(w.proj, D + "0.2.zip")) as a, a.open(kept) as f: shutil.copyfileobj(f, open(p + "k", "wb"))
+    assert typed in text_of(p + "k"), tail
+# open in Word: its lock file is beside it
+w = start(); wr(os.path.join(w.proj, "~$" + (D + "0.1.docx")[2:]), "x"); o = fill(w, "--item", "1", "--description", "Answered."); assert "is open in Word" in o and D + "0.2.docx" in have(w), o
+# moved away, never delivered here, or another chat's
+w = start(); os.remove(os.path.join(w.proj, D + "0.1.docx")); fill(w, "--item", "1", "--title", "X"); assert D + "0.2.docx" in have(w), have(w)
+w = start(); other = os.path.join(w.root, "Other"); os.makedirs(other); ok_(w.upd("--deliver", other, "--fill-in", "--item", "1", "--title", "X")); assert sorted(os.listdir(other)) == three("0.1"), os.listdir(other)
+r = w.upd("--fill-in", "--item", "1", "--title", "Y"); assert r.returncode and "goes with --deliver" in r.stderr and w.draft()["items"][0]["title"] == "X", out_of(r)
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "file name: a walk date given after the delivery renames the report, nothing stays behind or is lost, and another chat is stopped" \
+    || bad "walk date given later failed"
+from smoke_fixture import *
+import shutil
+from openpyxl import load_workbook
+def start(**k):
+    w = WS(0, **k); jd(os.path.join(w.pipe, "data", "n.json"), [{"title": f"T{n}", "description": f"Note {n} stands.", "photos": []} for n in (1, 2)])
+    ok_(w.py("notes_to_items.py", "data/n.json")); w.cfg(output_filename="", inspection_date=""); ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj)); return w
+have = lambda w: sorted(os.listdir(w.proj)); three = lambda stem: sorted(stem + t for t in (".docx", "-Cover.docx", ".zip")); P = "CTX2-Punch-Report-"
+w = start(); assert have(w) == three(P + "DRAFT-v0.1"), have(w); first = open(os.path.join(w.proj, P + "DRAFT-v0.1.docx"), "rb").read()
+o = ok_(w.deliver("--fill-in", "--set", "inspection_date=2026-12-09")); z = os.path.join(w.proj, P + "2026-12-09-DRAFT-v0.1.zip")
+assert have(w) == three(P + "2026-12-09-DRAFT-v0.1") and inzip(z, "previous-versions/" + P + "DRAFT-v0.1.docx") == first and "12/09/2026" in text_of(os.path.join(w.proj, P + "2026-12-09-DRAFT-v0.1.docx")), (have(w), o)
+assert [f for f in os.listdir(w.build) if f.endswith("-Review.xlsx")] == [P + "2026-12-09-Review.xlsx"], os.listdir(w.build)
+# a later correction is a later version, and edits waiting in the review sheet are not lost with the old name
+p = os.path.join(w.build, P + "2026-12-09-Review.xlsx"); wb = load_workbook(p); ws = wb.active
+cell = next(c for row in ws.iter_rows() for c in row if c.value == "T2"); cell.value = "Typed in the sheet"; wb.save(p)
+o = ok_(w.deliver("--set", "inspection_date=2026-12-10")); assert have(w) == three(P + "2026-12-10-DRAFT-v0.2") and "held edits that were never imported" in o, (have(w), o)
+# the same when the notes get their date later and the prefill runs again
+w = start(); p = os.path.join(w.build, P + "Review.xlsx"); wb = load_workbook(p); next(c for row in wb.active.iter_rows() for c in row if c.value == "T2").value = "Typed in the sheet"; wb.save(p)
+jd(os.path.join(w.pipe, "data", "n.json"), [{"title": f"T{n}", "description": f"Note {n} stands.", "photos": [], "date": "2026-12-09"} for n in (1, 2)]); ok_(w.py("notes_to_items.py", "data/n.json")); ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj))
+assert w.cfg()["output_filename"] == P + "2026-12-09-DRAFT-v0.1.docx" and os.listdir(w.build).count(P + "2026-12-09-Review.xlsx") == 1, (w.cfg()["output_filename"], os.listdir(w.build)); assert "held edits that were never imported" in ok_(w.deliver()) and have(w) == three(P + "2026-12-09-DRAFT-v0.2"), have(w)
+# a chat still on the old name does not deliver beside what another one made of the same report
+w = start(); b = WS(root=w.root, name="b", stamp=False); ok_(subprocess.run([BASH, "init_workspace.sh", b.ws, "--from-package", os.path.join(w.proj, P + "DRAFT-v0.1.zip")], cwd=HERE, capture_output=True, text=True))
+ok_(b.deliver("--set", "inspection_date=2026-12-09")); before = have(w); assert before == three(P + "2026-12-09-DRAFT-v0.2"), before
+for a in ((), ("--fill-in",), ("--replace",)): r = w.deliver("--item", "1", "--title", "X", *a); assert r.returncode and "another chat" in out_of(r) or "newer than this version" in out_of(r) and have(w) == before, (a, out_of(r))
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "file name: a date never puts one report over another: another walk of that day, the same report from another chat, the undated one another chat went on with" \
+    || bad "a walk date put one report over another"
+from smoke_fixture import *
+P = "CTX2-Punch-Report-"; D = P + "2026-12-09-DRAFT-v"; have = lambda w: sorted(os.listdir(w.proj)); three = lambda *stems: sorted(x + t for x in stems for t in (".docx", "-Cover.docx", ".zip"))
+def notes(root, name, words, room="MMR-A", day=""):
+    w = WS(0, root=root, name=name); jd(os.path.join(w.pipe, "data", "n.json"), [{"title": f"T {x}", "description": f"{x} stands.", "location": room, "photos": [], "date": day} for x in words]); w.cfg(output_filename="", inspection_date="")
+    ok_(w.py("notes_to_items.py", "data/n.json")); ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)); ok_(w.render()); return w
+inside = lambda w, stem: jl_(inzip(os.path.join(w.proj, stem + ".zip"), "_pipeline/data/drafted_items.json"))
+jl_ = lambda b: json.loads(b.decode("utf-8"))["items"][0]["title"]
+date = ("--set", "inspection_date=2026-12-09")
+for extra in (("--fill-in",), (), ("--replace",)):             # two inspectors, one day, neither wrote the date down
+    root = tempfile.mkdtemp(); b = notes(root, "b", ["Box", "Tray"]); ok_(b.py("package.py", b.ws, b.proj)); ok_(b.deliver("--fill-in", *date)); assert have(b) == three(D + "0.1"), have(b)
+    a = notes(root, "a", ["Dust", "Rack"], "MMR-B"); ok_(a.py("package.py", a.ws, a.proj)); r = a.deliver(*date, *extra); o = out_of(r); assert inside(b, D + "0.1") == "T Box", (extra, o)
+    if extra == ("--replace",): assert r.returncode and "is not this report" in o, o; continue
+    assert r.returncode == 0 and have(a) == three(D + "0.1", D + "0.2") and inside(a, D + "0.2") == "T Dust" and "kept " in o, (extra, have(a), o)
+    ok_(a.deliver("--fill-in", "--set", "ep_project_no=27625")); assert have(a) == three(D + "0.1", D + "0.2"), have(a)
+# the other walk is at v0.2 already: v0.1 of that name is free, and not ours to take
+root = tempfile.mkdtemp(); b = notes(root, "b", ["Box"], day="2026-12-09"); ok_(b.deliver()); ok_(b.deliver("--item", "1", "--title", "T Box two")); a = notes(root, "a", ["Dust"], "MMR-B"); ok_(a.py("package.py", a.ws, a.proj)); ok_(a.deliver("--fill-in", *date))
+assert have(a) == three(D + "0.2", D + "0.3") and inside(a, D + "0.2") == "T Box two", have(a)
+# the same notes in two chats, and wording approved in the one that has the date
+for extra in (("--fill-in",), ()):
+    root = tempfile.mkdtemp(); a = notes(root, "a", ["Box"], day="2026-12-09"); ok_(a.deliver()); ok_(a.deliver("--item", "1", "--title", "T Approved")); b = notes(root, "b", ["Box"]); o = ok_(b.py("package.py", b.ws, b.proj)); assert "there are two" in o, o
+    before = (have(b), b.cfg()); r = b.deliver(*date, *extra); assert r.returncode and "another chat" in out_of(r) or "newer than this version" in out_of(r) and (have(b), b.cfg()) == before, out_of(r)
+    ok_(b.deliver(*date, "--keep-previous")); assert inside(a, D + "0.2") == "T Approved", have(a)
+# ... and approved in the one without it
+root = tempfile.mkdtemp(); c = notes(root, "c", ["Box"], day="2026-12-09"); ok_(c.deliver()); a = notes(root, "a", ["Box"]); ok_(a.py("package.py", a.ws, a.proj)); ok_(a.deliver("--item", "1", "--title", "T Approved")); before = have(c)
+r = c.deliver("--item", "1", "--corrective-action", "Small."); assert r.returncode and "another chat" in out_of(r) or "newer than this version" in out_of(r) and have(c) == before, out_of(r)
+# the date is known before the first delivery: the versions of that name count, not those of the old one
+root = tempfile.mkdtemp(); b = notes(root, "b", ["Box"], day="2026-12-09"); ok_(b.deliver()); a = notes(root, "a", ["Dust"], "MMR-B"); ok_(a.py("update_report.py", *date, "--no-render", "--mnt-glob", a.root)); assert a.cfg()["output_filename"] == D + "0.2.docx", a.cfg()["output_filename"]
+ok_(a.render()); ok_(a.py("package.py", a.ws, a.proj)); ok_(a.deliver("--fill-in", "--set", "ep_project_no=27625")); assert have(a) == three(D + "0.1", D + "0.2"), have(a)
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "file name: a rename takes the report's own files only, --prune works in a folder listed by name, a failed render still fills in" \
+    || bad "files around a renamed report failed"
+from smoke_fixture import *
+P = "CTX2-Punch-Report-"; have = lambda w: sorted(os.listdir(w.proj)); date = ("--set", "inspection_date=2026-12-09"); D = P + "2026-12-09-DRAFT-v0.1"
+def start(words=("Box", "Tray"), root=None, name="ws", room="MMR-A"):
+    w = WS(0, root=root, name=name); jd(os.path.join(w.pipe, "data", "n.json"), [{"title": f"T {x}", "description": f"{x} stands.", "location": room, "photos": []} for x in words]); w.cfg(output_filename="", inspection_date="")
+    ok_(w.py("notes_to_items.py", "data/n.json")); ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)); ok_(w.render()); return w
+w = start(); ok_(w.py("package.py", w.ws, w.proj)); mine = [P + "DRAFT-v0.1" + t for t in (".pdf", "-Cover.pdf", ".msg")]
+for f in mine: wr(os.path.join(w.proj, f), "the user's own")
+keep = {f: open(os.path.join(w.proj, f), "rb").read() for f in have(w)}; ok_(w.deliver("--fill-in", *date)); assert set(mine) <= set(have(w)) and D + ".zip" in have(w) and P + "DRAFT-v0.1.zip" not in have(w), have(w)
+# the folder had refused the deletes: the old files and a leftover are still there, and the folder lists by name
+for f, b in keep.items(): open(os.path.join(w.proj, f), "wb").write(b)
+wr(os.path.join(w.proj, P + "DRAFT-v0.1.zip.part"), "")
+r = subprocess.run([sys.executable, "-c", "import os, sys; sys.path.insert(0, 'scripts'); real = os.listdir; os.listdir = lambda *a: sorted(real(*a)); sys.argv = ['package.py', '--prune', sys.argv[1]]; import package; sys.exit(package.main())", w.proj], cwd=w.pipe, env=ENV, capture_output=True, text=True)
+assert r.returncode == 0 and sorted(have(w)) == sorted([D + ".docx", D + "-Cover.docx", D + ".zip"] + mine), (out_of(r), have(w))
+# the review sheet of another undated walk is not this report's
+a = start(); ok_(a.py("package.py", a.ws, a.proj, "--review-sheet")); b = start(("Dust",), a.root, "b", "MMR-B"); ok_(b.py("package.py", b.ws, b.proj)); o = ok_(b.deliver("--fill-in", *date)); assert P + "Review.xlsx" in have(a), (have(a), o)
+# the sheet asked for beside the report stays beside it
+w = start(); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); ok_(w.deliver("--fill-in", "--set", "ep_project_no=27625")); assert P + "Review.xlsx" in have(w) and P + "DRAFT-v0.1.zip" in have(w), have(w); ok_(w.deliver("--fill-in", *date)); assert P + "2026-12-09-Review.xlsx" in have(w) and P + "Review.xlsx" not in have(w), have(w)
+# the render stops half way through the answers: the next try still fills in v0.1
+w = start(); ok_(w.py("package.py", w.ws, w.proj)); r = w.upd("--deliver", w.proj, "--fill-in", *date, "--item", "1", "--title", "T Boxes", PIPELINE_BASH="false"); assert r.returncode, out_of(r)
+ok_(w.deliver("--fill-in", "--item", "1", "--description", "The box is open.")); assert have(w) == sorted([D + ".docx", D + "-Cover.docx", D + ".zip"]), have(w)
+# a date that does not exist
+before = w.cfg(); r = w.upd("--set", "inspection_date=13/45/2026"); assert r.returncode and "not a real date" in r.stderr and w.cfg() == before, out_of(r)
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "--fill-in: a PDF beside the report, a cover the user makes after all, and a project folder inside the connected one" \
+    || bad "--fill-in with a PDF, another cover or a subfolder failed"
+from smoke_fixture import *
+import shutil
+D = "CTX2-Punch-Report-2026-08-27-DRAFT-v"; have = lambda w: sorted(os.listdir(w.proj))
+w = WS(1); ok_(w.render()); wr(w.docx()[:-5] + "-convenience.pdf", "%PDF old"); ok_(w.py("package.py", w.ws, w.proj, "--pdf")); o = ok_(w.deliver("--fill-in", "--set", "ep_project_no=27625"))
+assert D + "0.1-convenience.pdf" not in have(w) and D + "0.2.docx" in have(w) and "would not have the answers" in o, (have(w), o)
+for mode in ("supplied", "none"):
+    w = WS(1); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj)); o = ok_(w.deliver("--fill-in", "--set", "cover_mode=" + mode)); assert have(w) == [D + "0.2.docx", D + "0.2.zip"], (mode, have(w), o)
+w = WS(1); ok_(w.render()); ok_(w.upd("--set", "cover_mode=supplied")); ok_(w.py("package.py", w.ws, w.proj)); assert have(w) == [D + "0.1.docx", D + "0.1.zip"], have(w)        # said before the first delivery
+# prefill did not get the folder, and it lies below the connected one
+w = WS(1, facts=False); home = os.path.join(w.root, "home"); sub = os.path.join(home, "mnt", "Projects", "CTX2"); os.makedirs(sub); os.makedirs(os.path.join(home, "mnt", "outputs")); env = dict(HOME=home, USERPROFILE=home)
+ok_(w.py("prefill_config.py", "--project-name", "CTX2", **env)); ok_(w.render()); ok_(w.py("package.py", w.ws, sub, **env)); assert w.cfg()["delivery_folder"] == "Projects/CTX2", w.cfg()["delivery_folder"]
+r = w.py("update_report.py", "--set", "ep_project_no=27625", "--deliver", "--fill-in", **env); assert r.returncode == 0 and "27625" in text_of(os.path.join(sub, D + "0.1-Cover.docx")) and not os.listdir(os.path.join(home, "mnt", "outputs")), out_of(r)
+# the outputs folder is not a project folder
+ok_(w.py("package.py", w.ws, os.path.join(home, "mnt", "outputs"), **env)); assert w.cfg()["delivery_folder"] == "Projects/CTX2"
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "file name: a pin deleted in PlanGrid gives it no date, unless it is kept" || bad "dates of deleted pins failed"
+from smoke_fixture import *
+w = WS(3, facts=False); p = os.path.join(w.pipe, "data", "items.json"); i = jl(p); i[0].update(created_at="2026-03-02T10:00:00", deleted_in_plangrid=True); jd(p, i)
+ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)); assert w.cfg()["output_filename"] == "CTX2-Punch-Report-2026-08-27-DRAFT-v0.1.docx" and w.cfg()["inspection_date"] == "2026-08-27", w.cfg()
+ok_(w.render()); ok_(w.deliver("--deleted-pins", "keep")); assert w.cfg()["output_filename"] == "CTX2-Punch-Report-2026-03-02-to-2026-08-27-DRAFT-v0.1.docx" and len(w.master()) == 3, w.cfg()
+ok_(w.deliver("--deleted-pins", "drop")); assert sorted(os.listdir(w.proj)) == sorted("CTX2-Punch-Report-2026-08-27-DRAFT-v0.2" + t for t in (".docx", "-Cover.docx", ".zip")), os.listdir(w.proj)
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "two visits: a report over both says how many pins the first one shares, a narrowed one names the day nobody is left of, a deleted pin is no second walk" \
+    || bad "reports over two visits failed"
+from smoke_fixture import *
+import shutil
+P = "CTX2-Punch-Report-"; D1 = P + "2026-08-27-DRAFT-v0.1"; both = P + "2026-08-27-to-2026-10-05-DRAFT-v0.1"
+def visits(root=None, name="ws", deleted=False):
+    w = WS(5, root=root, name=name, facts=False); p = os.path.join(w.pipe, "data", "items.json"); i = jl(p)
+    for x in i[2:]: x["created_at"] = "2026-10-05T10:00:00"
+    if deleted: i[0].update(created_at="2026-03-02T10:00:00", deleted_in_plangrid=True)
+    jd(p, i); ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)); ok_(w.render()); return w
+a = WS(2); ok_(a.render()); ok_(a.deliver()); w = visits(a.root, "two"); o = ok_(w.py("package.py", w.ws, w.proj)); kept = [l for l in o.splitlines() if l.startswith("kept ")]
+assert len(kept) == 1 and "2 of its 2 pins are in this report too, which shows 5" in kept[0] and {D1 + ".zip", both + ".zip"} <= set(os.listdir(w.proj)), o
+# narrowed to the second visit: the first day is nobody's any more, and the printed command puts it right
+o = ok_(w.deliver("--fill-in", "--drop", "1,2")); e = finish(w)[0]; assert "2026-08-27 is on the cover" in e["A walk date without items"] and "Two or more walk dates" not in e, e
+ok_(w.deliver("--fill-in", "--set", "inspection_date=2026-10-05")); assert P + "2026-10-05-DRAFT-v0.1.zip" in os.listdir(w.proj) and both + ".zip" not in os.listdir(w.proj) and "A walk date without items" not in finish(w)[0], os.listdir(w.proj)
+w = visits(); e = finish(w)[0]; assert "A walk date without items" not in e and "2026-08-27, 2026-10-05" in e["Two or more walk dates"], e
+w = visits(deleted=True); assert "2026-03-02" not in str(finish(w)), finish(w)
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "--fill-in with a walk date, cut off while copying: the next try still makes one v0.1" || bad "--fill-in after a cut-off copy failed"
+from smoke_fixture import *
+P = "CTX2-Punch-Report-"; new = P + "2026-12-09-DRAFT-v0.1"; have = lambda w: sorted(os.listdir(w.proj))
+for cut in (".zip", ".docx"):
+    w = WS(0); jd(os.path.join(w.pipe, "data", "n.json"), [{"title": "Box", "description": "Box stands.", "photos": []}]); w.cfg(output_filename="", inspection_date="")
+    ok_(w.py("notes_to_items.py", "data/n.json")); ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj))
+    p = os.path.join(w.pipe, "scripts", "package.py"); s = rd(p); at = "def place(src, target):\n"; assert s.count(at) == 1
+    wr(p, s.replace(at, at + f"    if target.endswith({cut!r}):\n        os._exit(9)\n")); r = w.deliver("--fill-in", "--set", "inspection_date=2026-12-09"); assert r.returncode, out_of(r); wr(p, s)
+    o = ok_(w.deliver("--fill-in", "--set", "inspection_date=2026-12-09")); assert have(w) == sorted(new + t for t in (".docx", "-Cover.docx", ".zip")), (cut, have(w), o)
+    assert "previous-versions/" + P + "DRAFT-v0.1.docx" in names(os.path.join(w.proj, new + ".zip")), cut
 PYCHECK
 
 if command -v soffice >/dev/null 2>&1; then

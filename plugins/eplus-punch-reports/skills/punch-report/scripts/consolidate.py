@@ -90,7 +90,7 @@ def index_photo_files(dirs):
     index = {}
     for d in dirs:
         for name in sorted(os.listdir(d)):
-            if name.lower().endswith((".jpg", ".jpeg", ".png")):
+            if name.lower().endswith((".jpg", ".jpeg", ".png", ".heic", ".heif")):
                 index[os.path.splitext(name)[0].split("__")[0]] = os.path.join(d, name)
     return index
 

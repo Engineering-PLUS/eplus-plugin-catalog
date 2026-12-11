@@ -55,10 +55,12 @@ python3 scripts/update_report.py <changes> --deliver
 delivered it, also with `--replace` or `--version`. Rebuild from the package the
 message names and repeat there what was changed here since the last delivery. Add
 `--keep-previous` (without `--replace`) only when the user wants to go on from this
-chat's report; the other one then stays in the folder. `data/deliveries.json` is how
+chat's report; the other one then stays in the folder until this report's next delivery,
+which puts its Word files under `previous-versions/` (add `--keep-previous` again to keep it). `data/deliveries.json` is how
 the scripts know whose report it is: never edit or delete it.
 
-`locate_inputs.py` names the newest package in the project folder. The package
+`locate_inputs.py` names the newest package of each report in the project folder; the
+walk date in the name says which is which. The package
 supplies the data and decisions; the plugin supplies the scripts (the stamper
 skips the package's `scripts/` on purpose). No smoke test is needed for an
 update; the first run ran it.

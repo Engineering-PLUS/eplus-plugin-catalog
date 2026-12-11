@@ -5,7 +5,7 @@ update_report.py -- surgical edits to a built punch report: change what changed,
 Run from the workspace's _pipeline/ (the same workspace, or one rebuilt from
 the delivered package with init_workspace.sh --from-package in a new session):
 
-    python3 scripts/update_report.py [changes ...] [--deliver [<folder>]] [--replace]
+    python3 scripts/update_report.py [changes ...] [--deliver [<folder>] [--fill-in]] [--replace]
 
 Changes (any number, in one call):
   --set KEY=VALUE        a cover fact the user supplied. Keys: client_display_name,
@@ -42,7 +42,11 @@ finish list; about a minute) unless --no-render, logs the change in
 PROCESS-LOG.md, and with --deliver packages the new version into the project
 folder. The version steps up automatically (v0.1 -> v0.2) when the current
 file name is already delivered there, so an earlier delivery is never
-overwritten. --deliver with no folder uses the folder recorded at the first
+overwritten. --fill-in is for the answers to the questions asked right after the
+run's first delivery: they go into the same version, in place, when the report is
+still exactly as this chat delivered it; a copy somebody changed or has open in
+Word is left alone and the answers go into the next version. A walk date the user
+gives or corrects also changes the date in the file name. --deliver with no folder uses the folder recorded at the first
 delivery; a folder is found by name under $HOME/mnt/ ("outputs" for the session
 outputs folder). A folder that already holds this report as another chat changed
 it stops the delivery: what was approved there is not in this workspace.
@@ -125,13 +129,21 @@ def iso_date(v):
     s = v.strip()
     if s.upper() == "TBD":
         return "TBD"
-    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s)
-    if m:
-        return s
-    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", s)
-    if m:
-        return f"{m.group(3)}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
-    sys.exit(f"ERROR: date {v!r} is not YYYY-MM-DD, MM/DD/YYYY or TBD")
+    m, us = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s), re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", s)
+    try:
+        if m or us:
+            return dt.date(*(int(x) for x in (m.groups() if m else (us[3], us[1], us[2])))).isoformat()
+    except ValueError:
+        pass
+    sys.exit(f"ERROR: date {v!r} is not a real date written YYYY-MM-DD or MM/DD/YYYY, or TBD")
+
+
+def pin_days(items, keep_deleted):
+    """The days of the pins the report shows: those deleted in PlanGrid only when they are kept, or when
+    there are no others."""
+    def days(rows):
+        return sorted({str(i.get("created_at") or "")[:10] for i in rows if i.get("created_at")})
+    return days([i for i in items if keep_deleted or not i.get("deleted_in_plangrid")]) or days(items)
 
 
 def task_refs(rows):
@@ -273,18 +285,6 @@ def resolve_folder(name, mnt_glob):
     return None
 
 
-def versions_in(folder, fname):
-    """{(a, b): [files]}: the versions of THIS report delivered in folder. Another deliverable's
-    -DRAFT-v3.2 (an RFI log beside the report) is not one of them."""
-    base = VERSION_RE.split(fname)[0] if VERSION_RE.search(fname) else os.path.splitext(fname)[0]
-    out = {}
-    for f in os.listdir(folder):
-        m = re.match(re.escape(base) + r"-DRAFT-v(\d+)\.(\d+)(?!\d).*\.(?:docx|zip)$", f, re.I)
-        if m:
-            out.setdefault((int(m.group(1)), int(m.group(2))), []).append(f)
-    return out
-
-
 def version_of(fname):
     m = VERSION_RE.search(fname)
     return (int(m.group(1)), int(m.group(2))) if m else None
@@ -341,6 +341,9 @@ def main():
     ap.add_argument("--drop-phrases")
     ap.add_argument("--version")
     ap.add_argument("--deliver", nargs="?", const="", default=None, metavar="FOLDER")
+    ap.add_argument("--fill-in", action="store_true",
+                    help="with --deliver: the answers to the closing questions go into the version just delivered, "
+                         "unless somebody changed or opened it since")
     ap.add_argument("--replace", action="store_true", help="overwrite a delivery of the same name (only when asked)")
     ap.add_argument("--keep-previous", action="store_true",
                     help="leave earlier versions in the folder instead of moving them into the new package")
@@ -350,6 +353,8 @@ def main():
     ap.add_argument("--log", action="append", default=[], help=argparse.SUPPRESS)  # review_sheet.py's own line
     args = ap.parse_args()
     args.drop, args.restore = ",".join(args.drop), ",".join(args.restore)
+    if args.fill_in and args.deliver is None:
+        ap.error("--fill-in goes with --deliver; nothing was changed")
 
     t0 = time.time()
     pipe = main.pipe = os.path.abspath(args.pipeline)
@@ -365,6 +370,7 @@ def main():
     profile = load(profile_path, {})
     sources = dict(cfg.get("fact_sources") or {})
     changes, data_rerun = list(args.log), False
+    walked = cfg.get("inspection_date")
 
     # --- cover facts ----------------------------------------------------------------
     for kv in args.set:
@@ -444,6 +450,15 @@ def main():
         drafted["omit"] = [int(str(x).strip().lstrip("#")) if str(x) not in uids and str(x).strip().lstrip("#").isdigit()
                            else str(x) for x in drafted["omit"] or []]
     tasks = Tasks(pipe, cfg, drafted)
+    if args.deleted_pins and "inspection_date" not in [kv.split("=", 1)[0].strip() for kv in args.set]:
+        # the cover and the file name carry the dates of the pins in the report, no others
+        keep, by_user = args.deleted_pins == "keep", sources.get("inspection_date") == "user"
+        days = pin_days(tasks.items, keep)
+        if by_user:                                  # what the user said stays; a pin that comes in adds its day
+            said = walked if isinstance(walked, list) else [walked]
+            days = sorted({*said, *days}) if keep and walked else []
+        if days:
+            cfg["inspection_date"] = days if len(days) > 1 else days[0]
     if args.drop:
         gone = []
         for tok in dict.fromkeys(tokens(args.drop)):
@@ -590,8 +605,12 @@ def main():
         if pull and "PULL" not in env and os.path.isfile(os.path.join(pipe, pull, "tasks.json")):
             env["PULL"] = pull
 
-    # --- where it goes, and under which version ---------------------------------------------------
-    dest = None
+    # --- where it goes, and under which name ------------------------------------------------------
+    from package import base_of, deliveries, folder_name, foreign, last_name, made_elsewhere, packages, untouched, versions_here, with_walk
+    dest, was = None, str(cfg.get("output_filename") or "")
+    out = was
+    if cfg.get("walk_in_name") and cfg.get("inspection_date") != walked:
+        out = with_walk(out, cfg.get("inspection_date"))
     if args.deliver is not None:
         name = args.deliver or cfg.get("delivery_folder") or ""
         if name == "outputs" or (not name and not cfg.get("delivery_folder")):
@@ -602,17 +621,52 @@ def main():
             conn = [os.path.basename(p) for m in session_mounts(args.mnt_glob) for p in glob.glob(os.path.join(m, "*"))
                     if os.path.isdir(p) and not os.path.basename(p).startswith(".")]
             sys.exit(f"ERROR: folder {name!r} is not connected to this session. Connected: "
-                     f"{', '.join(conn) or 'none'}. Ask the user to connect it in the Claude desktop app, then --deliver <name>.")
+                     f"{', '.join(conn) or 'none'}. If it lies inside one of those, give its full path: --deliver \"<path>\". Else ask the user to connect it in the Claude desktop app, then --deliver <name>.")
         if args.no_render:
             sys.exit("ERROR: --deliver needs the render: with --no-render the folder would get the report as it was before "
                      "this call. Nothing was changed. Drop --no-render, or run scripts/package.py to deliver what is in build/.")
-        from package import made_elsewhere
-        elsewhere = None if args.keep_previous else made_elsewhere(
-            dest, os.path.splitext(str(cfg.get("output_filename") or ""))[0], ws)
+        if args.fill_in and not (args.version or args.replace or args.keep_previous):
+            # into the version just delivered, whatever the report is called by now
+            last = last_name(ws) or os.path.splitext(was)[0]
+            why, half = untouched(dest, last, ws, cfg), None
+            if why and not any(os.path.exists(os.path.join(dest, last + t)) for t in (".docx", "-Cover.docx")):
+                # the last try gave it a new name and was cut off while copying: the version it was for still stands
+                for d in reversed(deliveries(ws)):
+                    n = d.get("name") if not d.get("left") else None
+                    if n and n != last and version_of(n) == version_of(last) and untouched(dest, n, ws, cfg) is None:
+                        half, last, why = last, n, None
+                        break
+            if not why:
+                filled = set_version(out, "{}.{}".format(*version_of(last)))
+                stem = os.path.splitext(filled)[0]
+                # a date can give it a name another report has: then it is a version of its own
+                taken = any(os.path.exists(os.path.join(dest, stem + t)) for t in (".zip", ".docx", "-Cover.docx")) \
+                    or any(foreign(z, ws) for z, b, _ in packages(dest, base_of(stem)) if b.lower() == base_of(stem).lower())
+                taken = taken and stem != half
+                if stem == last or not taken or not untouched(dest, stem, ws, cfg):
+                    args.replace, out = True, filled
+            elif os.path.isfile(os.path.join(dest, last + ".zip")):
+                print(f"note         : {why}, so the answers go into the next version. What was delivered is not overwritten; "
+                      "a copy goes into the new package under previous-versions/")
+    if args.version:
+        out = set_version(out, args.version.strip().lstrip("vV"))
+    elif dest and not args.replace:
+        have, mine = versions_here(dest, out, ws), version_of(out) or (0, 1)
+        hi = max([*have, mine])
+        if os.path.exists(os.path.join(dest, out)) or (have and hi in have):
+            out = set_version(out, f"{hi[0]}.{hi[1] + 1}")
+    elif out != was and not dest and not last_name(ws):
+        # a date given before the first delivery: that walk's own versions count, not those of the old name
+        folder = resolve_folder(cfg.get("delivery_folder"), args.mnt_glob)
+        have = versions_here(folder, out, ws) if folder else None
+        if have:
+            out = set_version(out, "{}.{}".format(max(have)[0], max(have)[1] + 1))
+    if dest:
+        elsewhere = None if args.keep_previous else made_elsewhere(dest, os.path.splitext(out)[0], ws)
         if elsewhere:
             sys.exit(f"ERROR: nothing was changed or delivered: {elsewhere}")
-        if os.path.basename(os.path.normpath(dest)) != "outputs":
-            cfg["delivery_folder"] = os.path.basename(os.path.normpath(dest))
+        if folder_name(dest):
+            cfg["delivery_folder"] = folder_name(dest)
             # A Task Report PDF waiting in the project folder is used in the same
             # call, so the delivery carries the pin clips. Field result 2026-09-23:
             # the folder connected after the build held one; the run delivered v0.1
@@ -645,21 +699,16 @@ def main():
                     args.task_report = src
                     changes.append(f"task report {os.path.basename(src)} (found in {cfg['delivery_folder']})")
                     break
-    out = str(cfg.get("output_filename") or "")
-    if args.version:
-        cfg["output_filename"] = set_version(out, args.version.strip().lstrip("vV"))
-    elif dest and not args.replace:
-        have, mine = versions_in(dest, out), version_of(out) or (0, 1)
-        hi = max([*have, mine])
-        if os.path.exists(os.path.join(dest, out)) or (have and hi in have):
-            cfg["output_filename"] = set_version(out, f"{hi[0]}.{hi[1] + 1}")
-    if cfg.get("output_filename") != out:
-        changes.append(f"version {out} -> {cfg['output_filename']}")
-
+    cfg["output_filename"] = out
+    if out != was:
+        changes.append(f"version {was} -> {out}")
     if not changes and args.deliver is None and not args.no_render:
         print("nothing to change; re-rendering as it stands")
     cfg["fact_sources"] = sources
+    from review_sheet import default_out, follow_name
+    sheet = default_out(os.path.join(pipe, "build"))
     save(cfg_path, cfg)
+    follow_name(os.path.join(pipe, "build"), sheet)
     if drafted is not None:
         save(drafted_path, drafted)
     if profile:
@@ -722,11 +771,16 @@ def main():
     if dest:
         cmd = [sys.executable, "scripts/package.py", ws, dest] + (["--replace"] if args.replace else []) \
             + (["--keep-previous"] if args.keep_previous else [])
+        bases = {base_of(x).lower() for x in (was, out)}
+        if args.fill_in and any(f.lower().endswith("-review.xlsx") and (base_of(f).lower() in bases or f.lower()[:-12] in bases)
+                                for f in os.listdir(dest)):
+            cmd.append("--review-sheet")             # it was asked for beside the report, and stays there
         r = subprocess.run(cmd, cwd=pipe, env=env, capture_output=True, text=True)
         print((r.stdout + r.stderr).strip())
         if r.returncode != 0:
             sys.exit("ERROR: delivery failed; the render in build/ is current, fix the message above and "
-                     "run with --deliver again")
+                     "run with --deliver again" + (" --fill-in. If the report is open in Word and the user wants to keep it open, "
+                                                   "leave out --fill-in: the answers then go into the next version" if args.fill_in else ""))
     fin = load(os.path.join(pipe, "build", "finish.json"), {})
     if fin:
         print(f"finish list  : {len(fin.get('blocking', []))} item(s) block issuing, "

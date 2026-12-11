@@ -298,6 +298,133 @@ def free_suffix(dest, stem, names):
 
 
 DRAFT_STEM_RE = re.compile(r"^(?P<base>.+?)-DRAFT-v(?P<a>\d+)\.(?P<b>\d+)$", re.I)
+# <Project>-Punch-Report[-<walk date>[-to-<last walk date>]], the date since 0.9.20
+WALK_RE = re.compile(r"(?<=-Punch-Report)-(\d{4}-\d{2}-\d{2}(?:-to-\d{4}-\d{2}-\d{2})?)(?=-DRAFT-v|$)", re.I)
+
+
+def walk_dates(inspection_date):
+    """The walk date(s) of report.config.json as they stand in a file name: one day, the first and the
+    last of several, "" when none is known (a made-up date would be worse than none)."""
+    from datetime import date
+    days = []
+    for d in inspection_date if isinstance(inspection_date, list) else [inspection_date]:
+        try:
+            days.append(date.fromisoformat(str(d or "").strip()[:10]).isoformat())
+        except ValueError:
+            pass
+    days = sorted(set(days))
+    return "" if not days else days[0] if len(days) == 1 else f"{days[0]}-to-{days[-1]}"
+
+
+def with_walk(fname, inspection_date):
+    """fname with the walk date in it: X-Punch-Report-DRAFT-v0.1.docx -> X-Punch-Report-2026-12-09-DRAFT-v0.1.docx."""
+    day = walk_dates(inspection_date)
+    return re.sub(r"(-Punch-Report)(?=-DRAFT-v)", lambda m: m[1] + (f"-{day}" if day else ""), WALK_RE.sub("", fname), count=1, flags=re.I)
+
+
+def base_of(name):
+    """X-Punch-Report-2026-12-09-DRAFT-v0.2-2.zip -> X-Punch-Report-2026-12-09"""
+    return re.split(r"-DRAFT-v\d", os.path.basename(name), flags=re.I)[0]
+
+
+def packages(dest, project):
+    """[(path, base, (a, b))] of the packages in dest of this project's punch reports, of any walk."""
+    out = []
+    for f in sorted(os.listdir(dest)) if os.path.isdir(dest) else []:
+        m = re.fullmatch(r"(.+?)-DRAFT-v(\d+)\.(\d+)(?:-\d+)?\.zip", f, re.I)
+        if m and WALK_RE.sub("", m[1]).lower() == WALK_RE.sub("", project).lower():
+            out.append((os.path.join(dest, f), m[1], (int(m[2]), int(m[3]))))
+    return out
+
+
+def shares_history(zip_path, ws):
+    """True when a package and this workspace have a delivery in common: one report, gone on in two chats."""
+    ids = [{d["id"] for d in deliveries(p) if not d.get("left")} for p in (zip_path, ws)]
+    return bool(ids[0] & ids[1])
+
+
+def renamed(dest, stem, ws):
+    """[(path, base, version)]: packages in dest that hold THIS report under another name.
+
+    The walk date became part of the name in 0.9.20, and a date the user gives or corrects changes it.
+    It is this report when this workspace delivered that package or was rebuilt from it, or when the name
+    has no date and every pin in it is here too. A package with a pin of its own never is."""
+    base, out = base_of(stem).lower(), []
+    for z, b, v in packages(dest, base):
+        if b.lower() == base:
+            continue
+        ours = bool(deliveries(z)) and not foreign(z, ws)
+        older = not WALK_RE.search(b) and not shares_history(z, ws)
+        if (ours or older) and not why_kept(z, ws):
+            out.append((z, b, v))
+    return out
+
+
+def other_walks(dest, stem, ws):
+    """{package: what to say} for this project's packages under another name that stay, where the name
+    alone leaves a doubt: one without a date, and one that shows pins of this report under another date."""
+    base, out, mine = base_of(stem).lower(), {}, [z for z, _, _ in renamed(dest, stem, ws)]
+    for z, b, _ in packages(dest, base):
+        if b.lower() == base or z in mine:
+            continue
+        why = why_kept(z, ws)
+        if why is None:                              # every pin of it is known here, which a later visit's report has too
+            theirs, ours = shown_pins(z), shown_pins(ws)
+            both = sum(any(same_pin(t, o) == 2 for o in ours) for t in theirs)
+            if both == len(theirs) == len(ours):
+                out[z] = "it holds the same pins as this report, under another walk date; tell the user that there are two"
+            elif both:
+                out[z] = f"{both} of its {len(theirs)} pins are in this report too, which shows {len(ours)}"
+        elif not WALK_RE.search(b):
+            out[z] = why
+    return out
+
+
+def versions_here(dest, fname, ws):
+    """{(a, b)}: the versions of THIS report in dest, under this name or an earlier one. Another
+    deliverable's -DRAFT-v3.2 (an RFI log beside the report) is not one of them."""
+    b = re.escape(base_of(os.path.splitext(fname)[0]))
+    found = [re.match(b + r"-DRAFT-v(\d+)\.(\d+)(?!\d).*\.(?:docx|zip)$", f, re.I) for f in os.listdir(dest)]
+    return {(int(m[1]), int(m[2])) for m in found if m} | {v for _, _, v in renamed(dest, fname, ws)}
+
+
+def last_name(ws):
+    """The name (without extension) of the last delivery this workspace made or was rebuilt from; None
+    when it has none, or one from before 0.9.20, which did not record it."""
+    return next((d.get("name") for d in reversed(deliveries(ws)) if not d.get("left")), None)
+
+
+def has_cover(cfg):
+    """Whether this report has a cover the pipeline makes: as fill_cover.py decides it."""
+    return (cfg.get("cover_mode") or ("none" if cfg.get("include_cover") is False else "template")) == "template"
+
+
+def untouched(dest, stem, ws, cfg):
+    """None when the delivery called stem in dest is this workspace's own and nobody changed or opened
+    it since, so the answers to the closing questions can go into the same version; else why not."""
+    z, ours = os.path.join(dest, stem + ".zip"), {x for d in deliveries(ws) for x in d.get("files", [])}
+    staged = os.path.join(ws, "_pipeline", "build", "_scratch", stem + ".zip")
+    cut_short = os.path.isfile(z) and not zipfile.is_zipfile(z) and zipfile.is_zipfile(staged)      # main() takes the staged one
+    if not os.path.isfile(z) or not cut_short and (not deliveries(z) or foreign(z, ws)):
+        return "this chat has not delivered it there"
+    here = os.listdir(dest)
+    if re.search(r"-DRAFT-v\d+\.\d+-\d+$", stem, re.I):
+        return f"{stem} stands beside another report of that name"
+    if any(f.lower().startswith(stem.lower()) and CONVENIENCE_RE.search(f) for f in here):
+        return f"a PDF was delivered with {stem} and would not have the answers (export and deliver it again: run-order.md, section 8)"
+    if not has_cover(cfg) and stem + "-Cover.docx" in here:
+        return "the report was delivered with a cover it no longer has"
+    for tail in (".docx", "-Cover.docx"):
+        name = stem + tail
+        if name not in here:
+            if tail == ".docx":
+                return f"{name} is no longer in the folder"
+            continue
+        if any(f.startswith("~$") and f[2:] in (name, name[2:]) for f in here):
+            return f"{name} is open in Word"
+        if md5_of(os.path.join(dest, name)) not in ours:
+            return f"{name} was changed since it was delivered"
+    return None
 
 
 def superseded(dest, stem, keep_names, ws):
@@ -315,6 +442,12 @@ def superseded(dest, stem, keep_names, ws):
     if not m or not os.path.isdir(dest):
         return [], [], {}
     base, cur = m.group("base"), (int(m.group("a")), int(m.group("b")))
+    # the same report under an earlier name (before its walk date was known, say): that delivery's files go too
+    was = [(z, b) for z, b, v in renamed(dest, stem, ws) if v <= cur]
+    were = {delivery_stem(os.path.basename(z)) for z, _ in was}
+    # an unversioned review sheet is this report's only when no other walk goes by that name
+    going = [z for z, _ in was]
+    only = {o for _, o in was if all(z in going for z, n, _ in packages(dest, base) if n.lower() == o.lower())}
     b = re.escape(base)
     versioned = re.compile(rf"^{b}-DRAFT-v(\d+)\.(\d+)(?:-\d+)?(?:(?:-Cover|-Review)?\.(?:docx|zip|xlsx)"
                            r"|(?:-Cover)?-convenience(?:-stapled|-\d+)*\.pdf)$", re.I)
@@ -329,6 +462,9 @@ def superseded(dest, stem, keep_names, ws):
                 (zips if f.lower().endswith(".zip") else out).append(os.path.join(dest, f))
         elif sheet.match(f):
             out.append(os.path.join(dest, f))
+        elif delivery_stem(f) in were and re.search(r"\.(?:docx|zip|xlsx)$|-convenience(?:-stapled|-\d+)*\.pdf$", f, re.I) \
+                or any(re.fullmatch(re.escape(o) + r"-Review(?:-\d+)?\.xlsx", f, re.I) for o in only):
+            (zips if f.lower().endswith(".zip") else out).append(os.path.join(dest, f))
     other = {z: why_kept(z, ws) for z in zips}
     other = {z: why for z, why in other.items() if why}
     stems = {delivery_stem(os.path.basename(z)) for z in other}
@@ -414,6 +550,20 @@ def same_pin(a, b):
             return 0
         return 1 if notes and a["shots"] and b["shots"] and not a["shots"] & b["shots"] else 2
     return 1 if numbered else 0
+
+
+def shown_pins(path):
+    """The pins the report of a workspace or a package shows."""
+    def read(rel):
+        try:
+            if os.path.isdir(path):
+                with open(os.path.join(path, "_pipeline", rel), encoding="utf-8") as f:
+                    return json.load(f)
+            with zipfile.ZipFile(path) as zf:
+                return json.loads(member(zf, "_pipeline/" + rel) or b"[]")
+        except (OSError, ValueError, zipfile.BadZipFile):
+            return []
+    return pin_records(read)[0]
 
 
 def compare_pins(zip_path, ws):
@@ -541,13 +691,14 @@ def made_elsewhere(dest, stem, ws):
     if not m:
         return None
     mine = int(m["a"]), int(m["b"])
-    for f in os.listdir(dest):
-        v = re.fullmatch(re.escape(m["base"]) + r"-DRAFT-v(\d+)\.(\d+)(?:-\d+)?\.zip", f, re.I)
-        if not v:
-            continue
-        z, theirs = os.path.join(dest, f), (int(v[1]), int(v[2]))
+    # under a name this workspace has not delivered yet, what it left alone before is not settled
+    moved = base_of(last_name(ws) or stem).lower() != m["base"].lower()
+    for z, b, theirs in packages(dest, m["base"]):
+        if b.lower() != m["base"].lower() and not shares_history(z, ws) and (WALK_RE.search(b) or why_kept(z, ws)):
+            continue                                 # another walk's report
         # a package from before 0.9.19 does not say whose it is, so there only a higher version counts
         other = foreign(z, ws, seen=True) and (theirs >= mine or deliveries(ws)) if deliveries(z) else theirs > mine
+        other = other or moved and foreign(z, ws) and not why_kept(z, ws)
         if other and (compare_pins(z, ws) or [0])[0]:
             best = max(best or (theirs, 0, z), (theirs, os.path.getmtime(z), z))
     if not best:
@@ -709,8 +860,8 @@ def edited_since(path, zips, ws):
     with, this workspace's own copy serves; "unknown" when there is none, or when it differs and
     nothing says it is the render that was delivered."""
     name = os.path.basename(path)
-    if not name.lower().endswith((".docx", ".xlsx")):
-        return False
+    if not name.lower().endswith((".docx", ".xlsx")) or md5_of(path) in [x for d in deliveries(ws) for x in d.get("files", [])]:
+        return False                                 # the very file this workspace put there
     inner = re.sub(r"(-DRAFT-v\d+\.\d+)-\d+(?=(?:-Cover)?\.docx$)", r"\1", name, flags=re.I)
     with open(path, "rb") as f:
         now = f.read()
@@ -960,6 +1111,18 @@ def superseded_names(zf):
         return []
 
 
+def folder_name(dest):
+    """How report.config.json names a delivery folder: its path below the session's mnt folder ("CTX2",
+    "Projects/CTX2"), else its own name. None for the session outputs folder, which is no project folder."""
+    import glob
+    dest = os.path.normpath(os.path.abspath(dest))
+    for mnt in [os.path.join(os.path.expanduser("~"), "mnt"), *glob.glob("/sessions/*/mnt")]:
+        if dest.startswith(os.path.normpath(mnt) + os.sep):
+            rel = os.path.relpath(dest, mnt).replace(os.sep, "/")
+            return None if rel.split("/")[0] == "outputs" else rel
+    return None if os.path.basename(dest) == "outputs" else os.path.basename(dest)
+
+
 def crc_of(path):
     import zlib
     crc = 0
@@ -997,13 +1160,14 @@ def prune(dest, zip_path=None):
                 key = (int(m.group(2)), int(m.group(3)), os.path.getmtime(p))
                 if m.group(1) not in best or key > best[m.group(1)][0]:
                     best[m.group(1)] = (key, p)
-        done = [prune(dest, p) for _, p in best.values()]
+        done = [prune(dest, p) for _, p in best.values() if os.path.isfile(p)]       # one may have retired the next
         return [n for r, _ in done for n in r], [n for _, b in done for n in b]
     removed, blocked = [], []
-    base = re.split(r"-DRAFT-v\d", os.path.basename(zip_path), flags=re.I)[0] + "-DRAFT-v"
+    with zipfile.ZipFile(zip_path) as zf:            # this report's names: the one it has, and those it had
+        bases = tuple({(base_of(n) + "-DRAFT-v").lower() for n in [zip_path, *superseded_names(zf)]})
     for f in os.listdir(dest):
         # a copy cut short, or one this folder would not rename; never the only complete one
-        if f.lower().startswith(base.lower()) and f.lower().endswith(".part") and os.path.isfile(os.path.join(dest, f[:-5])) \
+        if f.lower().startswith(bases) and f.lower().endswith(".part") and os.path.isfile(os.path.join(dest, f[:-5])) \
                 and (not f.lower().endswith(".zip.part") or zipfile.is_zipfile(os.path.join(dest, f[:-5]))):
             try:
                 os.remove(os.path.join(dest, f))
@@ -1200,8 +1364,15 @@ def main():
             print(f"WARNING     : {rel} still contains {marker!r}")
     # The cover is a separate file when cover_mode is "template"; deliver it
     # beside the body under the same suffix so the two stay paired.
+    # With the reviewer's own cover, one a render made before that was said is not the report's.
+    cfg_path = os.path.join(ws, "_pipeline", "build", "report.config.json")
+    try:
+        with open(cfg_path, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        cfg = {}
     cover = re.sub(r"\.docx$", "-Cover.docx", docx, flags=re.I)
-    cover = cover if os.path.isfile(cover) else None
+    cover = cover if os.path.isfile(cover) and has_cover(cfg) else None
 
     pdfs = pick_pdfs(os.path.join(ws, "_pipeline", "build"), docx) if args.pdf else []
     files, skipped = collect(ws, [docx, cover, xlsx, *pdfs])
@@ -1212,6 +1383,10 @@ def main():
     exts = [".zip", ".docx"] + (["-Cover.docx"] if cover else []) + ([".xlsx"] if xlsx and args.review_sheet else [])
     suffix = "" if args.replace else free_suffix(dest, stem, exts)
     zip_path = os.path.join(dest, f"{stem}{suffix}.zip")
+    theirs = args.replace and zipfile.is_zipfile(zip_path) and foreign(zip_path, ws) and why_kept(zip_path, ws)
+    if theirs:
+        sys.exit(f"ERROR: nothing was delivered: {os.path.basename(zip_path)} in the folder is not this report: {theirs}. "
+                 "Deliver without --replace; this one then takes the next free name.")
     beside = [(docx, f"{stem}{suffix}.docx")]
     if cover:
         beside.append((cover, f"{stem}{suffix}-Cover.docx"))
@@ -1272,7 +1447,7 @@ def main():
     # is verified to hold an identical copy of each.
     keep_names = {n for _, n in beside} | {os.path.basename(zip_path), "client-profile.json"}
     old, old_zips, other = ([], [], {}) if args.keep_previous else superseded(dest, stem, keep_names, ws)
-    for z, why in other.items():
+    for z, why in {**other, **({} if args.keep_previous else other_walks(dest, stem, ws))}.items():
         print(f"kept        : {os.path.basename(z)} and its report files stay in the folder: {why}")
     # --replace overwrites this version's own files: what only they hold is carried too
     again = [zip_path] if args.replace and os.path.isfile(zip_path) else []
@@ -1304,7 +1479,12 @@ def main():
     # packages this delivery leaves in the folder (another walk's, --keep-previous): settled, so no stop for them next time
     made += [{"id": d[-1]["id"], "left": True} for d in (deliveries(os.path.join(dest, f)) for f in sorted(os.listdir(dest)) if f.lower().endswith(".zip"))
              if d and d[-1]["id"] not in [x["id"] for x in made]]
-    made.append({"id": uuid.uuid4().hex[:12], "files": [md5_of(src) for src, _ in beside]})
+    made.append({"id": uuid.uuid4().hex[:12], "name": f"{stem}{suffix}", "files": [md5_of(src) for src, _ in beside]})
+    # the folder too, for a later `update_report.py --deliver` without one
+    folder = folder_name(dest)
+    if cfg and folder and cfg.get("delivery_folder") != folder:
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            json.dump({**cfg, "delivery_folder": folder}, f, indent=2)
     record = os.path.join(ws, *DELIVERIES.split("/"))
     os.makedirs(os.path.dirname(record), exist_ok=True)
     with open(record, "w", encoding="utf-8") as f:

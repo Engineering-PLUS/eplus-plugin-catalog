@@ -19,7 +19,7 @@ the photos and writes ONE file, data/notes_items.json, with an entry per item:
 Then, from _pipeline/:
 
     python3 scripts/notes_to_items.py data/notes_items.json --photos "<folder with the photos>"
-    python3 scripts/prefill_config.py --project-name "<project as the user named it>" --version <next>
+    python3 scripts/prefill_config.py --project-name "<project as the user named it>" [--project-folder <dir>]
     RENDER_ONLY=1 bash scripts/run_pipeline.sh
 
 It writes data/items.json and data/drafted_items.json (numbered 1..N in the
@@ -27,7 +27,7 @@ file's order; running it again after the review keeps the reviewer's wording,
 dropped items, merges, photo modes, removed photos, notes and order, matched by
 the entry's original description, and by room and photos where several read the
 same, so a note can be added later), copies each photo into ../notes_photos/ so the package carries
-it, normalises the photos (scripts/normalize_photos.py), and sets
+it (an iPhone .heic as a .jpg), normalises the photos (scripts/normalize_photos.py), and sets
 "sheet_clips": false in build/report.config.json: the item pages carry
 Location and Date Recorded, with no drawing-sheet clip column.
 """
@@ -40,6 +40,8 @@ import re
 import shutil
 import subprocess
 import sys
+
+from heic_to_jpg import HEIC, convert
 
 
 def slug(s):
@@ -266,7 +268,15 @@ def main():
                 continue
             uid = f"note-{n}-{k}"
             target = os.path.join(dest, f"{uid}__{slug(os.path.basename(name))}")
-            shutil.copyfile(src, target)
+            if name.lower().endswith(HEIC):
+                try:
+                    jpg = os.path.splitext(target)[0] + ".jpg"
+                    convert(src, jpg)
+                    target = jpg
+                except Exception:                    # normalize_photos.py leaves it out and names it
+                    shutil.copyfile(src, target)
+            else:
+                shutil.copyfile(src, target)
             photos.append({"uid": uid, "title": os.path.splitext(os.path.basename(name))[0],
                            "path": target, "captured": None, "photographer": None})
         day = str(e.get("date") or "").strip()
