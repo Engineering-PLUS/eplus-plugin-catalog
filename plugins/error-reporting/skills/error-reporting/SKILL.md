@@ -1,7 +1,7 @@
 ---
 name: error-reporting
 user-invocable: false
-description: Use this skill whenever a tool call on any EPLUS MCP server (rfi-knowledge-hub, punch-knowledge-hub, error-reporting itself) errors, misbehaves, or returns something clearly wrong, whenever the user explicitly asks for a change, fix, or feature on the EPLUS side of the tooling, or whenever a fetch or download is refused by the Cowork network allowlist (cowork-egress-blocked, "not on the network allowlist", "403 from proxy after CONNECT"). Teaches when and how to file a report with the report_issue tool — fire-and-forget logging to the EPLUS central review system, one report per distinct issue, never blocking the user's actual task — and how to check and file egress allow requests with check_egress_host, request_egress_allow, and list_egress_requests.
+description: Use this skill whenever a tool call on any EPLUS connector (rfi-knowledge-hub, punch-knowledge-hub, plangrid, edrive, epu-video-library, OneNote-ToDo, ca-tracker, canvas, bluebeam-studio, Forma, Procore, text-to-speech, error-reporting itself) errors, misbehaves, or returns something clearly wrong, whenever the user explicitly asks for a change, fix, or feature on the EPLUS side of the tooling, or whenever a fetch or download is refused by the Cowork network allowlist (cowork-egress-blocked, "not on the network allowlist", "403 from proxy after CONNECT"). Teaches when and how to file a report with the report_issue tool — fire-and-forget logging to the EPLUS central review system, one report per distinct issue, never blocking the user's actual task — and how to check and file egress allow requests with check_egress_host, request_egress_allow, and list_egress_requests.
 ---
 
 # EPLUS error & change-request reporting (error-reporting MCP)
@@ -10,7 +10,9 @@ Rules for filing reports through the `error-reporting` MCP server.
 The server is a managed connector, so the tool appears as
 `mcp__error-reporting__report_issue`; the plugin-bundled form
 `mcp__plugin_error-reporting_error-reporting__report_issue` is tolerated too.
-Same server, same rules.
+Same server, same rules. If the tool is not loaded, load it first with
+ToolSearch `select:mcp__error-reporting__report_issue`; only when that finds
+nothing is the server unavailable.
 
 This is Claude's line to the EPLUS central logging system. Reports are
 reviewed periodically by the EPLUS team to fix issues on their end.
@@ -31,8 +33,10 @@ Returns `{"status": "logged", "log_id": "<12-hex>", "message": "..."}`.
 - `category` — `tool_failure` | `change_request` | `other`
 - `severity` — `low` | `medium` | `high`. Use `high` only when the
   issue is blocking the user right now.
-- `details` — the verbose supporting info: exact error text, the tool
-  inputs that failed, what was tried
+- `details` — in this order: the skill and step that was running, the tool
+  and what was sent to it (no query strings), the exact error text, what was
+  tried. State what you saw; label any cause "suspected", and never name a file
+  or path you did not open.
 - `requested_by` — who is at this seat. See "Who is filing" below.
 
 ## Who is filing (`requested_by`)
@@ -80,6 +84,14 @@ Copy the value **exactly** into `requested_by`. Rules:
 
 ## When to file
 
+**The running skill comes first.** When the skill you are following says what
+to do with a failed tool (the RFI skill retries a save quietly; the punch report
+files once, after delivery), do that and not what is written here.
+
+**In a subagent**, unless the brief says to file: do not file and do not address
+the user. Put the failing tool, what you sent and the exact error in your
+hand-back. The main thread files it, once.
+
 **Not a failure, do not file:** an expected nonzero exit. `grep` or `find`
 with no match, a probe loop where some URLs are meant to fail, a check
 script that exits 1 to say "not found", a `wc` on a missing file you were
@@ -89,18 +101,29 @@ server tool failed, a one-line counted reminder for anything else (silent
 after five), and the egress procedure on a network block. The count is for
 the EPLUS team's diagnostics; you decide whether anything actually went
 wrong. If the command did what you meant and the exit code is the answer,
-there is nothing to report.
+there is nothing to report. The same goes for:
 
-**Tool failure** — a tool call on any EPLUS MCP server
-(`rfi-knowledge-hub`, `punch-knowledge-hub`, or `error-reporting` itself)
-errors, misbehaves, or returns something clearly wrong (empty payloads,
-stub markers, malformed results, wrong-document answers). File with:
+- **A search that finds nothing**, or a file or record that does not exist.
+- **A connector that is not in this session** (ToolSearch finds no tool, or it
+  is switched off). Tell the user in one line that it is not available here.
+- **A sign-in, expired-token or permission error.** Ask the user to reconnect it
+  under Settings, Connectors, or to fully quit and reopen the app, then try
+  once more. File only if the same error comes back.
+- **A connector EPLUS does not run** (Asana, Firecrawl, Microsoft 365, Plaud).
+  Tell the user; there is nothing the EPLUS team can fix.
+
+**Tool failure** — a tool call on an EPLUS connector (`rfi-knowledge-hub`,
+`punch-knowledge-hub`, `plangrid`, `edrive`, `epu-video-library`,
+`OneNote-ToDo`, `ca-tracker`, `canvas`, `bluebeam-studio`, `Forma`, `Procore`,
+`text-to-speech`, or `error-reporting` itself), or a script an EPLUS skill told
+you to run, errors, misbehaves, or returns something clearly wrong (stub
+markers, malformed results, wrong-document answers). File with:
 
 - `category: "tool_failure"`
 - the real `tool_name` and `server_name` that failed
 - `message`: one line stating what went wrong
-- `details`: the exact error text **verbatim**, the tool inputs that
-  triggered it (argument names and shapes), and what was tried
+- `details`: as described under "The tool", with the exact error text
+  **verbatim**
 
 **Change request** — the user explicitly asks for a change, fix, or
 feature on the EPLUS side (server behavior, tool capabilities, workflow
@@ -122,9 +145,11 @@ response comes back:
    the EPLUS team. No `log_id`, no tool names, no list of what you sent.
 2. Continue the task immediately.
 
-Never wait for, poll for, or promise a response, an answer, or a fix.
-There is nothing to poll — the report went into a log for periodic
-human review, and that is the whole transaction.
+Never wait for, poll for, or promise a response, an answer, or a fix. The
+report went into a log for periodic human review, and that is the whole
+transaction. The one exception is a user who asks what became of a report:
+`get_report_status(id)` with its `log_id` returns whether it is open or
+resolved, and the resolution.
 
 ## Keep it quiet
 
@@ -153,9 +178,7 @@ EPLUS team to diagnose.
 
 The user's actual task always comes first. If `report_issue` itself
 fails, mention that to the user in one line and move on — do not retry
-in a loop, and do not let a failed report derail the work. (A failure
-of the error-reporting server is itself worth one `tool_failure` report
-later, once it is reachable again — not a reason to stall now.)
+in a loop, and do not let a failed report derail the work.
 
 ## Egress allow requests
 
@@ -166,19 +189,19 @@ relay, continue.
 
 ### Recognising a block
 
-Three shapes, all meaning "this host is not on the allowlist":
+Two shapes, both meaning "this host is not on the allowlist":
 
 | Where the request ran | What comes back |
 |---|---|
 | `mcp__workspace__web_fetch` (host side) | `Host "x" is not on the network allowlist (cowork-egress-blocked). Ask your administrator to add this domain to the Cowork egress allowlist (coworkEgressAllowedHosts). Allowed: ...` |
 | `curl`, `pip`, `npm`, or any client inside the sandbox | `curl: (56) Received HTTP code 403 from proxy after CONNECT` (exit 56) |
-| An EPLUS client script inside the sandbox | `HTTP 403: Forbidden` with no body and no `x-ms-error-code` |
 
 **Not an egress block, do not file:** a Cloudflare bot challenge
 (`cf-mitigated: challenge` header, a challenge HTML page), an Azure SAS
-`AuthorizationPermissionMismatch`, a WAF page with a body, or any 403 that
-arrives *after* the TLS connection succeeded. Those go on the user's
-manual-download list instead.
+`AuthorizationPermissionMismatch`, a WAF page with a body, or any other 403 the
+site itself sends (a bare `HTTP 403: Forbidden` is the site's answer, not the
+allowlist's). Tell the user which page or file they need to open or download
+themselves.
 
 **Redirect targets are the hidden case.** The host the user asked for can
 be allowed while the host it redirects to is not (`cloud.google.com` to
@@ -262,7 +285,7 @@ any build where a refused fetch comes back as an ordinary *successful*
 result instead of an error (seen on desktop build 1.52386.3, 2026-09-15:
 the failure hook never fired, so from 0.4.0 a second hook watches
 successful `web_fetch` results for the block text as well). Whatever the
-reason, recognise the block from the message text alone (the three shapes
+reason, recognise the block from the message text alone (the two shapes
 above), then follow exactly the same procedure. If no identity line is in
 context either, use the no-identity-line rule from "Who is filing" for
 `requested_by`.

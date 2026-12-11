@@ -18,6 +18,16 @@
 # Cloudflare bot challenges and SAS permission errors return.
 $script:EgressSignature = 'cowork-egress-blocked|not on the network allowlist|Received HTTP code 403 from proxy after CONNECT'
 
+# The connectors EPLUS builds and runs, as they appear in tool names. One list for
+# the failure hook; the skill's "Tool failure" section names the same servers. Keep
+# both in step with managedMcpServers in the bootstrap config. Third-party
+# connectors (asana, firecrawl, Microsoft 365, plaud-ai) stay out, and so does
+# Revit: its failures are mostly exceptions in the model's own scripts, and the
+# eplus-revit plugin has its own reporting route.
+$script:EplusServers = 'rfi-knowledge-hub|punch-knowledge-hub|plangrid|edrive|epu-video-library|' +
+                       'OneNote-ToDo|ca-tracker|canvas|bluebeam-studio|Forma|Procore|text-to-speech|' +
+                       'eplus-[A-Za-z0-9-]+'
+
 # Hook stdin/stdout as UTF-8 regardless of the console code page. A hook process
 # starts with an IBM437 console (measured 2026-09-17), so [Console]::In.ReadToEnd()
 # garbles any non-ASCII text in the payload and PS 5.1's ConvertTo-Json leaves

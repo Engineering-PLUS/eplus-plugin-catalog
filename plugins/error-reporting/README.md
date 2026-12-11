@@ -88,13 +88,12 @@ never to guess a name.
   permission before the auto-mode classifier runs, so the classifier refusals
   the skill describes should stop for stamped calls. Unstamped calls behave as
   before.
-- **Field status.** Unverified on a seat. First export to check: the
-  `PreToolUse:mcp__error-reporting__report_issue` hook attachment, the
-  `tool_use` input carrying the identity and the trace tag, and whether the
-  `env session` part is a real id or `none` (that settles whether
-  `CLAUDE_CODE_SESSION_ID` reaches hook processes on Cowork). If Desktop
-  ignores `updatedInput`, the identity line still lands next to the tool
-  result and the fallback is context-only, same as 0.3.x.
+- **Field status.** On the seat the hook fires on `report_issue` and returns the
+  stamped input (export 1796958247207, 2026-12-10). Not confirmed: that the
+  report stored on the server carries the stamp. `get_report_status` does not
+  return `requested_by` or `details`, so check log entry `a7c4f2f76c4f` in the
+  backend. If Desktop ignored `updatedInput`, the identity line would still land
+  next to the tool result, as in 0.3.x.
 - **Disable per-machine:** `EPLUS_NO_IDENTITY_STAMP=1`.
 
 ## Auto-report hook (`PostToolUseFailure`)
@@ -108,9 +107,12 @@ then continue — the same fire-and-forget contract the skill defines.
 - **Proportionate (0.4.1).** The hook classifies and counts every failure per
   session (`CLAUDE_PLUGIN_DATA\<session>\failures.json`, `TEMP` fallback) and
   appends one line per failure to `error-reporting-failures.log` in the session
-  folder the exporter zips. A failure of an EPLUS server tool
-  (`rfi-knowledge-hub`, `punch-knowledge-hub`, `plangrid`, any
-  `mcp__plugin_eplus-*` server) gets the full file-it nudge every time. An egress
+  folder the exporter zips (seen in seat export 1796958247207). A failure of an
+  EPLUS server tool gets the full file-it nudge the first time that tool fails in
+  the session and a one-line reminder after that. The servers are listed once, in
+  `$script:EplusServers` in `egress-common.ps1`, and the skill names the same
+  ones: keep both in step with the bootstrap config. Inside a subagent the nudge
+  says to hand the failure back instead of filing (0.4.5). An egress
   block gets the full procedure the first time in the session and a one-line
   reminder after that. Any other failure (bash exits, Read/Write errors, browser
   misuse, failed spawns) gets a one-line counted reminder for the first five in
@@ -123,7 +125,8 @@ then continue — the same fire-and-forget contract the skill defines.
   identity stamp hook above is the one wiring that rewrites a call.)
 - **Self-skipping.** It stays silent when the failed tool *is* `report_issue`
   or the error-reporting server itself (including the egress tools), so a
-  failing reporter can't drive a report → fail → report loop. Decided on the
+  failing reporter can't drive a report → fail → report loop. It is also silent
+  when the user interrupted the call. Decided on the
   payload's `tool_name` (0.4.0); a bash command that merely mentions
   `report_issue` is still nudged.
 - **Windows host only.** Cowork executes hooks on the Windows host under
@@ -143,8 +146,9 @@ host is needed, for what, and by whom. The skill's "Egress allow requests"
 section is the authority; the hooks only nudge.
 
 - **Signature.** `cowork-egress-blocked`, `not on the network allowlist`, or
-  `Received HTTP code 403 from proxy after CONNECT` anywhere in the failure
-  payload. A bare `HTTP 403: Forbidden` is deliberately not a signature: it is
+  `Received HTTP code 403 from proxy after CONNECT` in the error text. Until
+  0.4.4 the whole payload was searched, so a failed `grep` for one of those
+  phrases was taken for a block. A bare `HTTP 403: Forbidden` is deliberately not a signature: it is
   also what Cloudflare bot challenges and SAS permission errors return.
 - **Two wirings.** `report-tool-failure.ps1` (PostToolUseFailure, every tool)
   swaps its generic text for the egress context when the signature is present.
@@ -202,7 +206,10 @@ report_issue(message: str, category: str = "tool_failure",
 - `requested_by`: seat identity from the hook line (`DOMAIN\user@MACHINE`),
   or `unknown`
 
-### Egress tools (backend update pending; the server-side contract is delivered to the backend team separately)
+`get_report_status(id)` returns a report's status (`open` or resolved), message,
+resolution and dates; the skill uses it only when the user asks.
+
+### Egress tools
 
 ```
 check_egress_host(host: str)
@@ -254,8 +261,9 @@ so it is kept out of the file the app parses.
   a field A/B in one export: the app's own PowerShell runs the script in one
   process instead of launching a second `powershell.exe`). This single-launch
   form is the standard for the catalog. Scripts are PowerShell 5.1-compatible,
-  ASCII, no BOM, read stdin with `[Console]::In.ReadToEnd()`, always exit 0,
-  and carry any decision in the JSON body.
+  ASCII, no BOM, read stdin and write stdout through the UTF-8 helpers in
+  `egress-common.ps1`, always exit 0, and carry any decision in the JSON body.
+  Every entry has a 30 s timeout.
 - **Four wirings.** `SessionStart` on `*` (startup, resume, compact):
   `note-identity.ps1`, one spawn (~750 ms) per session open, resume, or
   compaction. `PreToolUse` on the two filing tools under both name forms:
@@ -287,11 +295,8 @@ should reach installed machines.
 
 ## Installation
 
-From the `eplus-claude-plugins` marketplace:
-
-```bash
-claude plugin install error-reporting@eplus-claude-plugins
-```
+The desktop bootstrap config delivers the `eplus-claude-plugins` marketplace
+and this plugin to every seat. There is nothing to install by hand.
 
 Verify: the skills list shows `error-reporting`, and forcing a failure
 on an EPLUS tool (or asking for an EPLUS-side change) produces one
