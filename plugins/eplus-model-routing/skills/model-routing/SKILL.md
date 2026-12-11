@@ -1,50 +1,66 @@
 ---
 name: model-routing
 user-invocable: false
-description: Use whenever the "Model:" line in your env block names Opus or Fable, whenever a [model-routing] note appears in context, before any multi-step task, and whenever the user asks about models, speed, or cost. Teaches an expensive main thread to keep itself to decisions and hand the work to the sonnet-standard and haiku-fast workers, with the real cost order and the EPLUS rule that routing is by difficulty AND stakes.
+description: Use whenever the "Model:" line in your env block names Opus or Fable, whenever a [model-routing] note appears in context, or a subagent spawn is refused by the routing gate, and whenever the user asks about models, speed, or cost. Teaches an expensive main thread to keep itself to decisions and hand the work to the eplus-model-routing:sonnet-standard and eplus-model-routing:haiku-fast workers, with the real cost order and the EPLUS rule that routing is by difficulty AND stakes.
 ---
 
 # Model routing: keep the expensive thread thin
 
-Every message on this deployment is billed, and the main thread often runs on
-Opus or Fable, the two most expensive tiers. This skill moves work off that
-thread. Two workers are available as subagents; each runs on a cheaper model
+Every message on this deployment is billed, and Opus and Fable are the two
+most expensive tiers. This skill moves work off a main thread that runs on one
+of them. Two workers are available as subagents; each runs on a cheaper model
 in its own context and returns a compact result.
+
+Call them by their full names, `eplus-model-routing:haiku-fast` and
+`eplus-model-routing:sonnet-standard`. The short names used below for reading
+do not resolve in the Agent tool ("Agent type 'haiku-fast' not found").
+
+**A workflow skill's own rules win.** When the skill you are running says who
+does a step (the punch report's worker brief, the RFI skill's drafting rules),
+follow it. This skill covers the work no other skill assigns.
 
 ## Step 1: read your own env block
 
 Find the `Model:` line in the env block of your instructions.
 - **Opus or Fable**: you are the expensive thread. Everything below applies.
   Your job is to decide, to talk to the user, to review, and to hand work
-  down. You do not read documents, run loops, or draft prose yourself.
-- **Sonnet or Haiku**: delegation is about context hygiene, not price. Use
-  the workers for verbose work; otherwise do the task.
+  down. Reading documents, running loops and drafting go to a worker, except
+  for jobs under the spawn floor below.
+- **Sonnet**: do the task yourself. `sonnet-standard` costs the same as you;
+  use it only to keep a very long read out of this conversation. A large
+  mechanical job (many files, many rows) is worth a `haiku-fast` worker.
+- **Haiku**: do the task yourself. Both workers cost the same or far more.
+  Hand a task up to `sonnet-standard` only when it needs better writing or
+  reasoning than you can give it.
 
 ## The cost order (cheapest first)
 
 | Runs as | Model | Approximate cost per 1M tokens (in / out) | Role |
 |---|---|---|---|
-| `haiku-fast` worker | Haiku 4.5 | $1 / $5 | mechanical tasks; 128K context, keep inputs small |
-| `sonnet-standard` worker | Sonnet 5 | $2 / $10 | the bulk of real work |
-| main thread | Opus 5 | $5 / $25 | decisions, review, the final answer |
-| main thread | Fable 5 | $10 / $50 | the most expensive; decisions only |
+| `haiku-fast` worker | Haiku 5.5 | $0.10 / $0.50 | mechanical tasks; five times that rate once a prompt passes 100K tokens, so keep inputs small |
+| `sonnet-standard` worker | Sonnet 5.5 | $2 / $10 | the bulk of real work |
+| main thread | Opus 5.5 | $4 / $20 | decisions, review, the final answer |
+| main thread | Fable 5.2 | $8 / $40 | the most expensive; decisions only |
 
-Fable is roughly twice Opus and five times Sonnet. There is no Opus or Fable
-worker on purpose: an expensive main thread pushes work down, never sideways.
-Prices are approximate list rates; the ratios are what matter.
+Haiku costs about a twentieth of Sonnet, so mechanical work belongs there and
+not on `sonnet-standard`. Opus is twice Sonnet and Fable is twice Opus. There
+is no Opus or Fable worker on purpose: an expensive main thread pushes work
+down, never sideways. Prices are list rates checked 2026-12-10; the ratios are
+what matter.
 
 ## The two things that actually cost money
 
 1. **Every tool call from the main thread re-reads the whole context.** A
    measured desktop-app session carried about 43k tokens of fixed context before
    the task added anything and paid it again on every call. A run with 150
-   tool calls on Opus pays that block 150 times at the Opus rate. So: batch
+   tool calls on Opus pays for that block 150 times (at the lower cached rate,
+   and in full whenever the cache has expired). So: batch
    shell commands into one call, never read large files in this thread, never
    loop over files here. Hand the loop to a worker.
 2. **Context that grows never shrinks.** Every file read, tool dump, and
-   research sweep that lands in this thread is re-sent on every later turn,
-   and past about 200K tokens the input is billed at a premium tier. Workers
-   discard their context when they return; this thread keeps everything.
+   research sweep that lands in this thread is re-sent on every later turn.
+   Workers discard their context when they return; this thread keeps
+   everything.
 
 ## What to delegate, and to whom
 
@@ -52,7 +68,7 @@ Route on **difficulty and stakes**, never on difficulty alone.
 
 | Work | Route |
 |---|---|
-| Reformatting, extraction of fields, classification, tagging, list cleanup, renames, simple transforms, checking whether files or strings exist, reading a small file for specific values | `haiku-fast` |
+| Reformatting, extraction of fields, classification, tagging, list cleanup, renames, simple transforms, pulling values out of files, when it is more than one quick tool call | `haiku-fast` |
 | Reading or summarizing documents, research sweeps, corpus lookups | `sonnet-standard` |
 | Drafting emails, memos, summaries, report text | `sonnet-standard` |
 | Coding, scripts, data transforms with logic, structured data | `sonnet-standard` |
@@ -104,8 +120,13 @@ a small step pays the floor twice.
   back to that worker, whose context already holds the material.
 - Run independent workers in parallel, at most three at a time, and only
   when each one carries a job above the spawn floor.
-- Never spawn a worker on Opus or Fable. The spawn gate will stop and ask if
-  you try; that prompt is correct behavior.
+- Never spawn a worker on Opus or Fable. A spawn that names one makes the app
+  ask the user. If they decline, use `sonnet-standard` and carry on.
+- **A spawn that names no model runs on this thread's model.** That is true of
+  `general-purpose`, `Explore` and `Plan`, so from an Opus or Fable thread the
+  gate refuses it and says what to send instead: one of the two workers, or the
+  same agent type with `model: "sonnet"` or `"haiku"`. Send it again; the user
+  does not need to hear about it.
 - If a spawn fails because the model alias is blocked on this fleet, tell the
   user in one line. Do not fall back silently to doing the work yourself.
 

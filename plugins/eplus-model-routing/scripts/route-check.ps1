@@ -7,31 +7,32 @@
 # the model can see directly.
 #
 # Detection, in order:
-#   1. model.txt written by note-model.ps1 from the SessionStart payload, in
-#      <TEMP>\eplus-model-routing\<session_id>\ (or CLAUDE_PLUGIN_DATA).
-#      FIELD RESULT 2026-09-03 (Cowork, two exports): the SessionStart payload
-#      carries session_id, transcript_path, cwd, hook_event_name, source and
-#      NO model field, so this step never fires on Cowork today. Kept in case
-#      a later build adds the field.
-#   2. The last assistant message's model field in the transcript tail. The
-#      payload does name transcript_path, but on the FIRST prompt the transcript
-#      holds no assistant turn yet, so this works from the second prompt on.
-#   3. Unknown (always the first prompt on Cowork): inject the env-check
-#      variant and let the model read its own Model: line. Verified: the model
-#      reads it correctly.
+#   1. The model of the main thread's last answer in the transcript. On the FIRST
+#      prompt the transcript holds no answer yet, so this works from the second
+#      prompt on. It comes before step 2 because the user can switch models in
+#      the middle of a session.
+#   2. model.txt written by note-model.ps1 from the SessionStart payload. Cowork's
+#      payload has no model field today (2026-09-03, 2026-12-10), so this never
+#      fires there.
+#   3. Unknown (always the first prompt on Cowork): inject the env-check variant
+#      and let the model read its own Model: line.
 #
-# First injection per session is the full digest; later prompts get a one-line
-# reminder. Subagent hand-backs and task notifications (queued prompts that
-# start with <agent-message or <task-notification) get nothing. The payload's key names are appended to payload-keys.txt as a
-# diagnostic. Context-only; never a decision field; always exits 0.
-# Disable with EPLUS_NO_MODEL_ROUTING=1.
+# The full digest is sent the first time the tier is KNOWN to be expensive, and
+# again after a compaction (note-model.ps1 clears the marker). Until 0.1.8 the
+# env-check note of the first prompt used up that marker, so on Cowork the digest
+# was never sent at all. Later prompts get a one-line reminder.
+#
+# Subagent hand-backs and task notifications (queued prompts that start with
+# <agent-message or <task-notification) get nothing. The payload's key names are
+# appended to payload-keys.txt as a diagnostic. Context-only; never a decision
+# field; always exits 0. Disable with EPLUS_NO_MODEL_ROUTING=1.
 
 $ErrorActionPreference = 'SilentlyContinue'
 
 try {
-    $raw = [Console]::In.ReadToEnd()
+    . (Join-Path $PSScriptRoot 'routing-common.ps1')
+    $raw = Read-HookInput
     if ($env:EPLUS_NO_MODEL_ROUTING) { exit 0 }
-    if ($raw.Length -gt 0 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
 
     $data = $null
     try { $data = $raw | ConvertFrom-Json -ErrorAction Stop } catch { }
@@ -42,19 +43,12 @@ try {
     # produced three "Still on ..." reminders in two seconds, mid-turn. Background
     # task notifications are the same kind of machine-generated prompt. Stay silent
     # for both; the reminder is for the next thing the user types.
-    if ($null -ne $data -and $data.PSObject.Properties['prompt']) {
-        $p = [string]$data.prompt
-        if ($p -match '^\s*<(agent-message|task-notification)\b') { exit 0 }
-    }
+    if ((Get-Field $data 'prompt') -match '^\s*<(agent-message|task-notification)\b') { exit 0 }
 
-    $session = 'unknown-session'
-    $transcript = $null
+    $session = Get-Field $data 'session_id'
+    if (-not $session) { $session = 'unknown-session' }
     $keys = ''
-    if ($null -ne $data) {
-        if ($data.PSObject.Properties['session_id'] -and $data.session_id) { $session = [string]$data.session_id }
-        if ($data.PSObject.Properties['transcript_path'] -and $data.transcript_path) { $transcript = [string]$data.transcript_path }
-        $keys = ($data.PSObject.Properties | ForEach-Object { $_.Name }) -join ','
-    }
+    if ($null -ne $data) { $keys = ($data.PSObject.Properties | ForEach-Object { $_.Name }) -join ',' }
 
     # Per-session store: TEMP first (always present on the host), plugin data second.
     $dir = $null
@@ -69,41 +63,21 @@ try {
     }
     if ($dir -and $keys) { try { Add-Content -Path (Join-Path $dir 'payload-keys.txt') -Value ("UserPromptSubmit keys: $keys") -Encoding ascii } catch { } }
 
-    # --- 1. model recorded at SessionStart (any candidate store) -----------
-    $model = ''
-    foreach ($c in $candidates) {
-        $mf = Join-Path $c 'model.txt'
-        if (-not $model -and (Test-Path -LiteralPath $mf)) { $model = ([string](Get-Content -LiteralPath $mf -Raw)).Trim() }
+    $model = Get-TranscriptModel (Get-Field $data 'transcript_path')
+    if (-not $model) {
+        foreach ($c in $candidates) {
+            $mf = Join-Path $c 'model.txt'
+            if (-not $model -and (Test-Path -LiteralPath $mf)) { $model = ([string](Get-Content -LiteralPath $mf -Raw)).Trim() }
+        }
     }
 
-    # --- 2. transcript tail -------------------------------------------------
-    if (-not $model -and $transcript -and (Test-Path -LiteralPath $transcript)) {
-        try {
-            $fs = [IO.File]::Open($transcript, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-            $len = $fs.Length
-            $take = [Math]::Min($len, 262144)
-            if ($take -gt 0) {
-                [void]$fs.Seek(-$take, [IO.SeekOrigin]::End)
-                $buf = New-Object byte[] $take
-                [void]$fs.Read($buf, 0, $take)
-                $text = [Text.Encoding]::UTF8.GetString($buf)
-                $found = [regex]::Matches($text, '"model"\s*:\s*"(claude-[^"]+)"')
-                if ($found.Count -gt 0) { $model = $found[$found.Count - 1].Groups[1].Value }
-            }
-            $fs.Close()
-        } catch { }
-    }
-
-    $tier = 'unknown'
-    if ($model -match '(?i)claude-(opus|fable)') { $tier = 'expensive' }
-    elseif ($model -match '(?i)claude-(sonnet|haiku)') { $tier = 'cheap' }
-
+    $tier = Get-Tier $model
     if ($tier -eq 'cheap') { exit 0 }
 
-    # --- first-time vs reminder ----------------------------------------------
+    # One marker per note, so the env-check note does not use up the digest.
     $first = $true
     if ($dir) {
-        $marker = Join-Path $dir 'routed.flag'
+        $marker = Join-Path $dir $(if ($tier -eq 'expensive') { 'routed.flag' } else { 'envcheck.flag' })
         if (Test-Path -LiteralPath $marker) { $first = $false } else { try { Set-Content -Path $marker -Value $model -Encoding ascii } catch { } }
     }
 
@@ -111,22 +85,25 @@ try {
         if ($first) {
             $ctx = "[model-routing] This session runs on $model, an expensive tier (confirm on the Model: line " +
                    'of your env block). Before any work beyond a one-line answer, read the model-routing skill ' +
-                   'and follow it: hand mechanical work to haiku-fast, and research, file reading, drafting, ' +
-                   'coding, and every loop over files or tools to sonnet-standard. Keep this thread to decisions, ' +
-                   'user questions, review of client-facing output, and the final answer. Every tool call here ' +
-                   're-reads the whole context at this tier''s price, so batch commands and never read large ' +
-                   'files in this thread.'
+                   'and follow it: hand mechanical work to eplus-model-routing:haiku-fast, and research, file ' +
+                   'reading, drafting, coding, and every loop over files or tools to ' +
+                   'eplus-model-routing:sonnet-standard. Keep this thread to decisions, user questions, review ' +
+                   'of client-facing output, and the final answer. Every tool call here re-reads the whole ' +
+                   'context at this tier''s price, so batch commands and never read large files in this thread.'
         } else {
-            $ctx = "[model-routing] Still on $model. Delegate: haiku-fast for mechanical work, sonnet-standard for the rest; keep this thread to decisions."
+            $ctx = "[model-routing] Still on $model (ignore this if your Model: line now names another tier). " +
+                   'Delegate: eplus-model-routing:haiku-fast for mechanical work, ' +
+                   'eplus-model-routing:sonnet-standard for the rest; keep this thread to decisions.'
         }
     } else {
         if ($first) {
             $ctx = '[model-routing] Check the "Model:" line in your env block. If it names Opus or Fable, read the ' +
-                   'model-routing skill before doing any work: hand mechanical work to haiku-fast and the rest to ' +
-                   'sonnet-standard, and keep this thread to decisions and the final answer. If it names Sonnet ' +
-                   'or Haiku, ignore this note.'
+                   'model-routing skill before doing any work: hand mechanical work to ' +
+                   'eplus-model-routing:haiku-fast and the rest to eplus-model-routing:sonnet-standard, and keep ' +
+                   'this thread to decisions and the final answer. If it names Sonnet or Haiku, ignore this note.'
         } else {
-            $ctx = '[model-routing] If your env Model line names Opus or Fable, delegate to haiku-fast and sonnet-standard.'
+            $ctx = '[model-routing] If your env Model line names Opus or Fable, delegate to ' +
+                   'eplus-model-routing:haiku-fast and eplus-model-routing:sonnet-standard.'
         }
     }
 
@@ -134,7 +111,7 @@ try {
         hookEventName     = 'UserPromptSubmit'
         additionalContext = $ctx
     } }
-    [Console]::Out.Write((ConvertTo-Json -InputObject $out -Compress -Depth 8))
+    Write-HookOutput (ConvertTo-Json -InputObject $out -Compress -Depth 8)
 } catch {
     # A routing reminder is never worth failing a prompt over.
 }
