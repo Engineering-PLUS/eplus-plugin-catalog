@@ -26,6 +26,13 @@ even if the user hasn't said the task is recurring — the ask in Rule 3
 is a question, not a claim. If there are only 1–2 attachments and the
 task reads as one-off, stay silent.
 
+**Stay silent too when an EPLUS skill did the work**: `/rfi`,
+`/contract-document-review`, `/pdf-stamping`, `/punch-report`,
+`/punch-history`, or any other skill from an EPLUS plugin. Those workflows are
+already packaged and kept up to date by the EPLUS team; a personal copy would
+miss their fixes. If the user wants one of them to work differently, offer to
+log it as a change request instead.
+
 ## Rule 3: ask the question (once, briefly)
 
 After delivering the completed task, ask in one short paragraph:

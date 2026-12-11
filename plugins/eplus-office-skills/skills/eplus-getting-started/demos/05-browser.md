@@ -34,8 +34,10 @@ Datahall**, 1,638 elements, 37.5 x 59.4 x 7.1 m.
   Fast x3 or hold Shift) for moving through the data hall.
 - The 3D scene is drawn on a canvas, so read the page text for names and
   numbers. Keys need the canvas focused: click the middle of the scene once
-  before pressing a view key. Wait for "Preparing scene" to leave the page
-  text before doing anything.
+  before pressing a view key. Take one small screenshot about ten seconds
+  after opening and start once the hall is drawn. Do not wait for "Preparing
+  scene" to leave the page text: it stays there after the scene has loaded
+  (seen 2026-12-10).
 
 ## Steps
 

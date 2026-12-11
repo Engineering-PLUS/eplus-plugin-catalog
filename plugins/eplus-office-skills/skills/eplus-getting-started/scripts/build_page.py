@@ -59,9 +59,22 @@ def main():
     args = ap.parse_args()
 
     cards = []
-    if args.cards and os.path.isfile(args.cards):
+    if args.cards:
+        # A wrong path must not quietly build a page without the user's cards.
+        if not os.path.isfile(args.cards):
+            sys.exit(f"ERROR: no cards file at {os.path.abspath(args.cards)}; run this from the outputs folder or leave --cards out")
         with open(args.cards, encoding="utf-8") as f:
-            cards = json.load(f) or []
+            try:
+                cards = json.load(f) or []
+            except ValueError as e:
+                sys.exit(f"ERROR: {args.cards} is not valid JSON: {e}")
+    # The page's script stops at the first card it cannot read and leaves every
+    # section after it empty, so check them here.
+    if not isinstance(cards, list):
+        sys.exit(f"ERROR: {args.cards} must hold a list of cards")
+    for n, c in enumerate(cards, 1):
+        if not isinstance(c, dict) or not all(isinstance(c.get(k), str) and c[k].strip() for k in ("title", "what")):
+            sys.exit(f"ERROR: card {n} in {args.cards} needs \"title\" and \"what\" as text and \"try\" as a list of prompts: {c!r}")
     # One copy button per prompt: a "try" written as one string of prompts
     # joined with " / " (seen in the field, 2026-10-29) is split back apart.
     for c in cards:
@@ -95,8 +108,9 @@ def main():
         "content": content,
         "connectors": connectors,
     }
-    # "</" would end the <script> block early; JSON allows the escaped form.
-    blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    # "</" and "<!--" inside the data would end or swallow the <script> block;
+    # JSON allows the escaped form of every "<".
+    blob = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
     with open(os.path.join(ASSETS, "getting-started.html"), encoding="utf-8") as f:
         page = f.read()
