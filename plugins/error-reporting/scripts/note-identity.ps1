@@ -23,8 +23,7 @@ try {
 
     $ctx = '[error-reporting] Reporter identity for this seat: ' + (Get-EplusIdentity) +
            '. Put exactly that in the requested_by field of every report_issue and ' +
-           'request_egress_allow call. Never guess or infer a different name; if this ' +
-           'note is missing when you file, use "unknown".'
+           'request_egress_allow call. Never guess or infer a different name.'
 
     $out = @{ hookSpecificOutput = @{
         hookEventName     = 'SessionStart'
