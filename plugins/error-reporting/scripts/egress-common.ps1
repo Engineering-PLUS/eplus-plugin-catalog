@@ -81,6 +81,16 @@ function Get-IdentityLine {
             'request_egress_allow call; never guess a different name.')
 }
 
+function Get-WorkerEgressContext([string] $tool) {
+    # A subagent cannot reach the user and does not file: the main thread does, once.
+    return ('[error-reporting] That failure is a network egress block, not a site error (tool ' + $tool + '). ' +
+            'You are a worker: do not file a request and do not address the user. Do not retry and do not ' +
+            'route around the block. Put the blocked host (the redirect target if the request was ' +
+            'redirected), the URL without its query string, why it was needed and the exact error in your ' +
+            'hand-back, so the main thread can check and file it once. Carry on with what does not need ' +
+            'that host.' + (Get-IdentityLine))
+}
+
 function Get-EgressContext {
     # The additionalContext injected after an egress block. Wording mirrors the
     # "Egress allow requests" section of skills/error-reporting/SKILL.md.

@@ -1,6 +1,6 @@
 {
   "name": "eplus-model-routing",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Cost control for the EPLUS Claude desktop fleet: detects when a session runs on Opus or Fable and injects the routing rule on its prompts, and ships sonnet-standard and haiku-fast workers to delegate to. No worker runs on Opus or Fable without an explicit click.",
   "keywords": [
     "cost",
