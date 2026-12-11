@@ -112,7 +112,10 @@ then continue — the same fire-and-forget contract the skill defines.
   the session and a one-line reminder after that. The servers are listed once, in
   `$script:EplusServers` in `egress-common.ps1`, and the skill names the same
   ones: keep both in step with the bootstrap config. Inside a subagent the nudge
-  says to hand the failure back instead of filing (0.4.5). An egress
+  says to hand the failure back instead of filing (0.4.5), and the same goes for a
+  network block (0.4.6). The main thread's first full note is its own: failures
+  inside workers do not use it up. Calls that fail at the same moment are counted
+  one at a time, so the tally and the log stay complete. An egress
   block gets the full procedure the first time in the session and a one-line
   reminder after that. Any other failure (bash exits, Read/Write errors, browser
   misuse, failed spawns) gets a one-line counted reminder for the first five in

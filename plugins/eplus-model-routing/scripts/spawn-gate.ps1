@@ -71,12 +71,17 @@ try {
     if ($env:TEMP) { $stores += (Join-Path $env:TEMP 'eplus-model-routing') }
     if ($env:CLAUDE_PLUGIN_DATA) { $stores += $env:CLAUDE_PLUGIN_DATA }
     if ($transcript) { $stores += (Join-Path (Split-Path -Path $transcript -Parent) $session) }
+    # Workers started together run this script at the same time; one at a time here,
+    # or lines get lost. Never wait long and never lose the decision over a log line.
+    $mutex = $null; $held = $false
+    try { $mutex = New-Object System.Threading.Mutex($false, 'Local\eplus-model-routing-log'); $held = $mutex.WaitOne(3000) } catch { $held = $true }
     foreach ($dir in $stores) {
         try {
             if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
             [IO.File]::AppendAllText((Join-Path $dir 'routing.log'), $logLine + "`n", $script:HookUtf8)
         } catch { }
     }
+    if ($mutex) { try { if ($held) { $mutex.ReleaseMutex() } } catch { }; $mutex.Dispose() }
 
     if ($decision -eq 'pass') { exit 0 }
 

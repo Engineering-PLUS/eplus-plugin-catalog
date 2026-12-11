@@ -1,6 +1,6 @@
 {
   "name": "error-reporting",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "EPLUS error reporting: the skill and hooks that log EPLUS tool failures and user change requests for the EPLUS team to review. Reports carry the Windows login and machine name of the seat.",
   "author": {"name": "Engineering Plus"}
 }

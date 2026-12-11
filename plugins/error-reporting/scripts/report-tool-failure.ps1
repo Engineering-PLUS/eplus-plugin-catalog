@@ -7,7 +7,7 @@
 #   egress : the error text carries the network-allowlist signature (any tool). Full egress
 #            procedure the first time in the session, a one-line reminder after that.
 #            Only the error is searched: a command or path that merely contains the words
-#            is not a block.
+#            is not a block. Inside a subagent: hand the blocked host back instead.
 #   other  : bash exits, Read/Write errors, browser tool misuse, failed spawns. These
 #            are mostly the model's own exploratory misses (field result 2026-09-22:
 #            three of four nudges in one session, none worth a report). One short
@@ -77,17 +77,31 @@ try {
     # count (per session)
     $sid = 'unknown-session'
     if ($null -ne $payload -and $payload.PSObject.Properties['session_id'] -and $payload.session_id) { $sid = [string]$payload.session_id }
-    $counts = @{ total = 0; eplus = 0; egress = 0; other = 0; by_tool = @{} }
+    # *_main: what the main thread itself has been shown. A worker's failure gets the
+    # worker text, so it must not use up the main thread's one full note.
+    $inWorker = ($null -ne $payload -and $payload.PSObject.Properties['agent_id'] -and [bool]$payload.agent_id)
+    $counts = @{ total = 0; eplus = 0; egress = 0; other = 0; egress_main = 0; by_tool = @{}; by_tool_main = @{} }
     $cpath = Get-CounterPath $sid
+    # Parallel calls fail together and run this script at the same time. One at a time
+    # here, or counts and log lines get lost; after 3 s carry on without the lock.
+    $mutex = $null; $held = $false
+    try { $mutex = New-Object System.Threading.Mutex($false, 'Local\eplus-error-reporting-count'); $held = $mutex.WaitOne(3000) } catch { $held = $true }
     if ($cpath -and (Test-Path -LiteralPath $cpath)) {
         try {
             $saved = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($cpath, $script:HookUtf8)) -ErrorAction Stop
-            foreach ($k in @('total', 'eplus', 'egress', 'other')) { if ($saved.PSObject.Properties[$k]) { $counts[$k] = [int]$saved.$k } }
+            foreach ($k in @('total', 'eplus', 'egress', 'other', 'egress_main')) { if ($saved.PSObject.Properties[$k]) { $counts[$k] = [int]$saved.$k } }
             if ($saved.PSObject.Properties['by_tool'] -and $saved.by_tool) { foreach ($p in $saved.by_tool.PSObject.Properties) { $counts.by_tool[$p.Name] = [int]$p.Value } }
+            if ($saved.PSObject.Properties['by_tool_main']) {
+                if ($saved.by_tool_main) { foreach ($p in $saved.by_tool_main.PSObject.Properties) { $counts.by_tool_main[$p.Name] = [int]$p.Value } }
+            } else { $counts.by_tool_main = $counts.by_tool.Clone(); $counts.egress_main = $counts.egress }   # a file from before 0.4.6
         } catch { }
     }
     $counts.total++; $counts[$class]++
     if ($counts.by_tool.ContainsKey($tool)) { $counts.by_tool[$tool]++ } else { $counts.by_tool[$tool] = 1 }
+    if (-not $inWorker) {
+        if ($counts.by_tool_main.ContainsKey($tool)) { $counts.by_tool_main[$tool]++ } else { $counts.by_tool_main[$tool] = 1 }
+        if ($class -eq 'egress') { $counts.egress_main++ }
+    }
     if ($cpath) { try { [IO.File]::WriteAllText($cpath, (ConvertTo-Json -InputObject $counts -Compress -Depth 4), $script:HookUtf8) } catch { } }
 
     # tally line into the exported session folder
@@ -105,10 +119,11 @@ try {
         } catch { }
     }
 
+    if ($mutex) { try { if ($held) { $mutex.ReleaseMutex() } } catch { }; $mutex.Dispose() }
+
     # nudge, in proportion
     $n = $counts.total
     $ctx = $null
-    $inWorker = ($null -ne $payload -and $payload.PSObject.Properties['agent_id'] -and [bool]$payload.agent_id)
     switch ($class) {
         'eplus' {
             $head = '[error-reporting] Tool failure #' + $n + ' this session, on an EPLUS server tool (' + $tool + ', failure ' + $counts.by_tool[$tool] + ' for this tool). '
@@ -116,7 +131,7 @@ try {
                 $ctx = $head + 'You are a worker: unless your brief tells you to file reports, do not call report_issue and do ' +
                        'not address the user. Put the tool, what you sent and the exact error in your hand-back, so the main ' +
                        'thread files it once.' + (Get-IdentityLine)
-            } elseif ($counts.by_tool[$tool] -gt 1) {
+            } elseif ($counts.by_tool_main[$tool] -gt 1) {
                 $ctx = $head + 'Same rules as before: nothing to file for an expected "not found", a sign-in problem, or an ' +
                        'issue you already reported; a different real defect gets one report_issue.' + (Get-IdentityLine)
             } else {
@@ -133,7 +148,9 @@ try {
             }
         }
         'egress' {
-            if ($counts.egress -le 1) {
+            if ($inWorker) {
+                $ctx = (Get-WorkerEgressContext $tool)
+            } elseif ($counts.egress_main -le 1) {
                 $ctx = (Get-EgressContext)
             } else {
                 $ctx = '[error-reporting] Another network egress block (#' + $counts.egress + ' this session, tool ' + $tool + '). ' +
