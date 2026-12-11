@@ -724,7 +724,7 @@ with open(cover, "rb") as f: c = f.read()
 with open(sh, "rb") as f: s = f.read()
 ok_(w.upd("--item", "2", "--title", "Small change")); o = pk()
 assert inzip(z, f"previous-versions/{stem}-Cover.docx") == c and inzip(z, "previous-versions/CTX2-Punch-Report-2026-08-27-Review.xlsx") == s, names(z)
-assert "-Cover.docx was edited after it was delivered" in o and "copy the edits" in o and "Review.xlsx was edited after it was delivered" in o, o
+assert "-Cover.docx was edited after it was delivered" in o and "copy onto the new cover" in o and "Review.xlsx was edited after it was delivered" in o and "when it is there again" not in o, o
 # the next --replace neither loses them nor repeats them, and a folder copy nobody touched is not called changed
 o = pk(); assert inzip(z, f"previous-versions/{stem}-Cover.docx") == c and len([n for n in names(z) if n.startswith("previous-versions/")]) == 2 and "was edited" not in o and "was changed" not in o, (names(z), o)
 # no package in the folder to compare with: still kept
@@ -1975,6 +1975,58 @@ for cut in (".zip", ".docx"):
     wr(p, s.replace(at, at + f"    if target.endswith({cut!r}):\n        os._exit(9)\n")); r = w.deliver("--fill-in", "--set", "inspection_date=2026-12-09"); assert r.returncode, out_of(r); wr(p, s)
     o = ok_(w.deliver("--fill-in", "--set", "inspection_date=2026-12-09")); assert have(w) == sorted(new + t for t in (".docx", "-Cover.docx", ".zip")), (cut, have(w), o)
     assert "previous-versions/" + P + "DRAFT-v0.1.docx" in names(os.path.join(w.proj, new + ".zip")), cut
+PYCHECK
+
+"$PY" - <<'PYCHECK' 2>&1 && ok "edits in the earlier file: the user is asked, the file is at hand, and they go into the version just delivered; an open file stays until it is closed" \
+    || bad "edits in the earlier file failed"
+from smoke_fixture import *
+import shlex, shutil
+from openpyxl import load_workbook
+D = "CTX2-Punch-Report-2026-08-27-DRAFT-v"; three = lambda v: sorted(D + v + t for t in (".docx", "-Cover.docx", ".zip")); have = lambda w: sorted(os.listdir(w.proj)); body = lambda w, v: text_of(os.path.join(w.proj, D + v + ".docx"))
+def start(): w = WS(3, photos=1); ok_(w.render()); ok_(w.deliver()); return w
+def typed(w, *subs, v="0.1"): f = os.path.join(w.proj, D + v + ".docx"); word(f, f + "x", *subs); os.replace(f + "x", f)
+warned = lambda o: [l for l in o.splitlines() if l.startswith("WARNING")]
+def printed(w, line):                                        # the import command exactly as the packager prints it
+    ok_(subprocess.run([BASH, "-c", "python3 " + re.search(r"python3 (scripts/\S+(?: import build)? review/edited/\S+)", line)[1]], cwd=w.pipe, env=ENV, capture_output=True, text=True))
+# edited and closed, then a change is asked for
+w = start(); typed(w, ("Condition 2 is open.", "Typed by the user.")); o = ok_(w.deliver("--item", "1", "--description", "Asked for in chat.")); assert have(w) == three("0.2") and len(warned(o)) == 1 and "ASK them to save" in warned(o)[0] and "Typed by" not in body(w, "0.2"), o
+printed(w, warned(o)[0]); o = ok_(w.deliver("--fill-in")); assert have(w) == three("0.2") and not warned(o) and "Typed by the user." in body(w, "0.2") and "Asked for in chat." in body(w, "0.2"), (have(w), o)
+assert "previous-versions/" + D + "0.1.docx" in names(os.path.join(w.proj, D + "0.2.zip")) and not [n for n in names(os.path.join(w.proj, D + "0.2.zip")) if "review/edited" in n], names(os.path.join(w.proj, D + "0.2.zip"))
+ok_(w.deliver("--item", "3", "--title", "Later")); assert have(w) == three("0.3") and "Typed by the user." in body(w, "0.3"), have(w)
+# open in Word: nothing is taken away from under them, and what they save afterwards is what goes in
+for first in ((), ("--fill-in",)):
+    w = start(); lock = os.path.join(w.proj, "~$" + (D + "0.1.docx")[2:]); wr(lock, "x"); o = ok_(w.deliver("--item", "1", "--description", "Asked for in chat.", *first))
+    assert D + "0.1.docx" in have(w) and D + "0.2.docx" in have(w) and D + "0.1.zip" not in have(w) and D + "0.1-Cover.docx" not in have(w) and "CLEANUP" not in o and [l for l in warned(o) if "0.1.docx is open in Word" in l and "save and close it" in l], (have(w), o)
+    assert "stays in the folder" in ok_(w.py("package.py", "--prune", w.proj)) and D + "0.1.docx" in have(w), have(w)
+    typed(w, ("Condition 2 is open.", "Saved at last.")); os.remove(lock); ok_(w.py("import_reviewed_docx.py", os.path.join(w.proj, D + "0.1.docx"))); o = ok_(w.deliver("--fill-in"))
+    assert have(w) == three("0.2") and "Saved at last." in body(w, "0.2") and "Asked for in chat." in body(w, "0.2") and not warned(o), (have(w), o)
+# saved, but still open while the edits go in: said as it is, and not asked again
+w = start(); lock = os.path.join(w.proj, "~$" + (D + "0.1.docx")[2:]); wr(lock, "x"); typed(w, ("Condition 2 is open.", "Saved, still open.")); ok_(w.deliver("--item", "1", "--title", "A")); ok_(w.py("import_reviewed_docx.py", os.path.join(w.proj, D + "0.1.docx")))
+for v in ("0.2", "0.3"): o = ok_(w.deliver(*(("--fill-in",) if v == "0.2" else ("--item", "1", "--title", "B")))); assert "Saved, still open." in body(w, v) and not warned(o) and "is still open" in o and D + "0.1.docx" in have(w), (v, o)
+typed(w, ("Condition 3 is open.", "Typed afterwards.")); o = ok_(w.deliver("--item", "1", "--title", "C")); assert [l for l in warned(o) if "ASK" in l], o
+os.remove(lock); ok_(w.deliver("--item", "1", "--title", "D")); assert have(w) == three("0.5"), have(w)
+# open while the walk date gives the report another name: the old file is still known as its own
+for bring in (True, False):
+    w = WS(0); jd(os.path.join(w.pipe, "data", "n.json"), [{"title": x, "description": f"{x} stands.", "photos": []} for x in ("Box", "Dust")]); w.cfg(output_filename="", inspection_date=""); ok_(w.py("notes_to_items.py", "data/n.json"))
+    ok_(w.py("prefill_config.py", "--project-name", "CTX2", "--project-folder", w.proj)); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj)); f = os.path.join(w.proj, "CTX2-Punch-Report-DRAFT-v0.1.docx"); lock = os.path.join(w.proj, "~$" + os.path.basename(f)[2:]); wr(lock, "x")
+    ok_(w.deliver("--fill-in", "--set", "inspection_date=2026-12-09")); assert os.path.isfile(f), have(w); word(f, f + "x", ("Dust stands.", "Dust typed.")); os.replace(f + "x", f); os.remove(lock); new = next(x for x in have(w) if "2026-12-09" in x and x.endswith(".docx") and "Cover" not in x)
+    if bring: ok_(w.py("import_reviewed_docx.py", f)); o = ok_(w.deliver("--fill-in")); assert "Dust typed." in text_of(os.path.join(w.proj, new)) and not warned(o)
+    else: o = ok_(w.deliver("--item", "1", "--title", "Crate")); assert [l for l in warned(o) if "ASK" in l and "DRAFT-v0.1.docx" in l], o
+    assert not os.path.exists(f) and len(have(w)) == 3, have(w)
+# typed in the review sheet, which is still open, when the answers go in: the new sheet takes its name, and that is said
+w = WS(3); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); q = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-Review.xlsx"); sheet(q, lambda ws, h, at: ws.cell(row=at["#2"], column=h.index("Title") + 1, value="From the sheet")); wr(os.path.join(w.proj, "~$" + os.path.basename(q)[2:]), "x")
+o = ok_(w.deliver("--fill-in", "--set", "ep_project_no=27625")); line = next(l for l in warned(o) if "Review.xlsx was edited" in l); printed(w, line); ok_(w.deliver("--fill-in")); assert "From the sheet" in body(w, "0.1"), have(w)
+# an open cover says what to do, and a cover is never imported
+w = start(); c = D + "0.1-Cover.docx"; wr(os.path.join(w.proj, "~$" + c[2:]), "x"); o = ok_(w.deliver("--item", "1", "--title", "A")); assert [l for l in warned(o) if c in l and "cannot be imported" in l and "--set" in l], o
+r = w.py("import_reviewed_docx.py", os.path.join(w.proj, c)); assert r.returncode and "a cover cannot be imported" in r.stderr, out_of(r)
+# only looked at, or left out: the next delivery tidies up, and nothing is asked twice about a file nobody changed
+w = start(); wr(lock := os.path.join(w.proj, "~$" + (D + "0.1.docx")[2:]), "x"); ok_(w.deliver("--item", "1", "--title", "A")); os.remove(lock); o = ok_(w.deliver("--item", "1", "--title", "B")); assert have(w) == three("0.3") and not warned(o), (have(w), o)
+# answers given while somebody typed in the review sheet beside the report: the new sheet takes its name, so the copy kept aside is the one
+w = WS(3); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); q = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-Review.xlsx"); sheet(q, lambda ws, h, at: ws.cell(row=at["#2"], column=h.index("Title") + 1, value="From the sheet"))
+o = ok_(w.deliver("--fill-in", "--set", "ep_project_no=27625")); line = next(l for l in warned(o) if "Review.xlsx" in l); assert "when it is there again" not in line, line; printed(w, line); ok_(w.deliver("--fill-in")); assert "From the sheet" in body(w, "0.1") and len([f for f in have(w) if f.endswith(".docx")]) == 2, have(w)
+# a review sheet that stood beside the report
+w = WS(3); ok_(w.render()); ok_(w.py("package.py", w.ws, w.proj, "--review-sheet")); q = os.path.join(w.proj, "CTX2-Punch-Report-2026-08-27-Review.xlsx"); sheet(q, lambda ws, h, at: ws.cell(row=at["#2"], column=h.index("Title") + 1, value="From the sheet"))
+o = ok_(w.deliver("--item", "1", "--title", "From the chat")); line = next(l for l in warned(o) if "Review.xlsx" in l); printed(w, line); o = ok_(w.deliver("--fill-in")); assert have(w) == three("0.2") and "From the sheet" in body(w, "0.2") and "From the chat" in body(w, "0.2") and not [l for l in warned(o) if "NOT in this version" in l], (have(w), o)
 PYCHECK
 
 if command -v soffice >/dev/null 2>&1; then
