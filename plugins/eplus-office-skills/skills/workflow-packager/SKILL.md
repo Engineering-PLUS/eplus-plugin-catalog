@@ -28,7 +28,8 @@ task reads as one-off, stay silent.
 
 **Stay silent too when an EPLUS skill did the work**: `/rfi`,
 `/contract-document-review`, `/pdf-stamping`, `/punch-report`,
-`/punch-history`, or any other skill from an EPLUS plugin. Those workflows are
+`/punch-history`, or any other workflow from an EPLUS plugin (`eplus-branding`
+does not count: it only styles a document). Those workflows are
 already packaged and kept up to date by the EPLUS team; a personal copy would
 miss their fixes. If the user wants one of them to work differently, offer to
 log it as a change request instead.

@@ -25,7 +25,7 @@ Find the `Model:` line in the env block of your instructions.
 - **Opus or Fable**: you are the expensive thread. Everything below applies.
   Your job is to decide, to talk to the user, to review, and to hand work
   down. Reading documents, running loops and drafting go to a worker, except
-  for jobs under the spawn floor below.
+  for jobs too small to hand over (the spawn floor, below).
 - **Sonnet**: do the task yourself. `sonnet-standard` costs the same as you;
   use it only to keep a very long read out of this conversation. A large
   mechanical job (many files, many rows) is worth a `haiku-fast` worker.
@@ -94,19 +94,20 @@ cache with this thread. Call that the floor, roughly 15k tokens per spawn.
 
 So the rule has two halves:
 
-- **Delegate when the work would otherwise run more than about 20k tokens
-  through this thread**: reading several files, a research sweep, drafting
-  more than a paragraph, any loop. Below that, a small task is cheaper done
-  here in one batched tool call than handed to a worker, even on Fable.
+- **Delegate to `sonnet-standard` when the work would otherwise run more than
+  about 20k tokens through this thread on Opus, or about 10k on Fable**: reading
+  several files, a research sweep, drafting more than a paragraph, any loop.
+  `haiku-fast` is so cheap that its start-up hardly counts: send it mechanical
+  work from about 3k tokens up, or anything that takes more than one quick tool
+  call. Below that, do it here in one batched call.
 - **When you delegate, hand over the whole job in one spawn.** One worker per
   report, per RFI, per document set, or per batch of files; never one worker
   per file, per lookup, or per item. Ten small spawns cost ten floors and
   return ten results this thread has to read; one large spawn costs one floor
   and returns one result.
 
-The floor is also why `sonnet-standard` may push mechanical parts to
-`haiku-fast` only when those parts are large: a worker spawning a worker for
-a small step pays the floor twice.
+`sonnet-standard` may push mechanical parts to `haiku-fast` only when those
+parts are large: for a small step the extra start costs more time than it saves.
 
 ## How to hand work down
 

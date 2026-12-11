@@ -272,6 +272,8 @@ reason in `reason`.
    approval or relaunch mechanics unless the user asks.
 5. **Continue** with everything that does not depend on that host.
 
+When a worker hands back a blocked host, run this procedure for it once.
+
 One request per host per session. Never retry the blocked fetch in a
 loop, and never route around the block (a different tool, a mirror, a
 proxy, a cached copy from another host). If the user asks what is still
