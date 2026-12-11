@@ -22,7 +22,9 @@ Rules enforced here so the renderer never has to care:
   - photo_paths are BASENAMES ONLY. The renderer resolves them against its own
     thumbs_uniform directory. Passing absolute source paths silently renders the
     unnormalized, EXIF-sideways original.
-  - Items with no drafted entry fail loudly rather than rendering blank.
+  - Items with no drafted entry fail loudly rather than rendering blank. When two
+    PlanGrid tasks share a number, each needs its own entry carrying the task's
+    "uid" from items.json; one text is never printed for both.
   - Entries with origin "reviewer_final" or "user_reviewed" are human-approved
     text: never sanitized, never recapitalised, exempt from the voice guard, and
     the build FAILS if sanitize() would have changed them.
@@ -54,6 +56,7 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 
 DASH_RE = re.compile(r"[–—]")
 UNDETERMINED_CA = "N/A, see Editor's Note"
@@ -120,13 +123,28 @@ def normalize_sheet(name):
 def sanitize(s):
     """Remove em/en dashes and hyphens used as em dashes. Preserve real hyphens.
 
-    A dash between digits is a range and becomes a hyphen ("10–12" -> "10-12").
+    A dash between digits is a range and becomes a hyphen ("10–12" and "10 - 12"
+    -> "10-12"; a comma there would say cabinets 10 and 12, not 10 through 12).
+    A spaced hyphen counts as a range only when the numbers go up: "Room 101 - 3
+    open boxes" is a pause and becomes "Room 101, 3 open boxes".
     Any other dash becomes a comma with its spacing normalised: field result
     2026-09-23, "Switch Cabinet Position – Cabinets 201 & 202" rendered as
     "Position , Cabinets" because the dash was replaced in place.
+
+    Repeated until nothing changes, so text that has been through once (a saved
+    edit, marked user_reviewed) is always clean the next time.
     """
     if not isinstance(s, str):
         return s
+    while True:
+        out = _sanitize_once(s)
+        if out == s:
+            return out
+        s = out
+
+
+def _sanitize_once(s):
+    s = re.sub(r"(\d+) - (?=(\d+))", lambda m: m[1] + ("-" if int(m[1]) < int(m[2]) else ", "), s)
     s = re.sub(r"(?<=\d)\s*[–—]\s*(?=\d)", "-", s)
     s = re.sub(r"\s*[–—]\s*", ", ", s)
     s = re.sub(r" - ", ", ", s)
@@ -196,7 +214,17 @@ def main():
     if lacking:
         sys.exit("ERROR: every drafted item needs a title and a description. Missing on: "
                  + ", ".join(lacking))
-    drafted = {d["number"]: d for d in drafted_list}
+    drafted, drafted_uid, twice = {}, {}, set()
+    for d in drafted_list:
+        if d.get("uid"):
+            drafted_uid[d["uid"]] = d
+        prev = drafted.get(d["number"])
+        if prev is not None and prev != d and not (d.get("uid") and prev.get("uid") and d["uid"] != prev["uid"]):
+            twice.add(d["number"])
+        drafted[d["number"]] = d
+    if twice:
+        sys.exit(f"ERROR: {args.drafted} has two different entries for {sorted(twice)}; keep one of each "
+                 "(when two PlanGrid tasks share the number, give each entry its \"uid\" from items.json).")
     omit = {int(x) for x in args.omit.split(",") if x.strip()} | set(omit_doc)
 
     # Pins PlanGrid has deleted or archived. Since 0.9.0 consolidate keeps them
@@ -208,18 +236,30 @@ def main():
         or os.environ.get("KEEP_DELETED", "").strip() not in ("", "0")
     deleted_nums = [i["number"] for i in items if i.get("deleted_in_plangrid")]
     if not keep_deleted:
-        omit |= set(deleted_nums)
+        # by task, not by number: a live pin can share a deleted pin's number
+        live = {i["number"] for i in items if not i.get("deleted_in_plangrid")}
+        items = [i for i in items if not (i.get("deleted_in_plangrid") and i["number"] in live)]
+        omit |= set(deleted_nums) - live
 
     # Apply merges in memory: fold the absorbed pin's photos in, dedupe by uid,
     # keep chronological order, drop named photos, and auto-omit the absorbed pin.
     by_num = {i["number"]: i for i in items}
-    for mg in merges:
+    merges = [dict(mg, **{k: int(str(mg[k]).strip().lstrip("#")) for k in ("into", "from")}) for mg in merges]
+    while merges:
+        # a pin that absorbs another goes after it, whatever order they are listed in
+        mg = next((m for m in merges if not any(o["into"] == m["from"] for o in merges)), merges[0])
+        merges.remove(mg)
         into, src_n = mg["into"], mg["from"]
         if into not in by_num or src_n not in by_num:
             sys.exit(f"ERROR: merge {src_n} -> {into} names a pin not in {args.items}.")
         dst, src = by_num[into], by_num[src_n]
+        if not keep_deleted and dst.get("deleted_in_plangrid") and not src.get("deleted_in_plangrid") \
+                and into not in omit_doc and not any(m["from"] == into for m in merges):
+            sys.exit(f"ERROR: merge {src_n} -> {into}: PlanGrid deleted #{into} and deleted pins are left out, so "
+                     f"#{src_n} would disappear with it. Merge the other way ({into} -> {src_n}), or set "
+                     f"deleted_pins to keep.")
         have = {p["uid"] for p in dst["photos"]}
-        drops = mg.get("drop_photos", [])
+        drops = [d for d in mg.get("drop_photos") or [] if str(d).strip()]
         for p in src["photos"]:
             title = p.get("title") or ""
             if any(d in title for d in drops):
@@ -231,6 +271,12 @@ def main():
         dst["merged_from"] = sorted(set(dst.get("merged_from", []) + [src_n]))
         omit.add(src_n)
 
+    counts = Counter(i["number"] for i in items if i["number"] not in omit)
+    untold = [i for i in items if counts[i["number"]] > 1 and i.get("uid") not in drafted_uid]
+    if untold:
+        sys.exit("ERROR: more than one PlanGrid task has the same number, so each needs its own drafted entry with "
+                 "its \"uid\". No entry for:\n" + "\n".join(
+                     f"  #{i['number']} uid {i.get('uid')}: {(i.get('description') or '(no note)')[:80]!r}" for i in untold))
     missing = [i["number"] for i in items if i["number"] not in drafted and i["number"] not in omit]
     if missing:
         hint = ""
@@ -245,7 +291,7 @@ def main():
         num = it["number"]
         if num in omit:
             continue
-        d = drafted[num]
+        d = drafted_uid.get(it.get("uid")) or drafted[num]
         display_n += 1
 
         # An empty fill-in page (blank_template.py): every field stays empty so
@@ -326,7 +372,7 @@ def main():
     master = walk_sanitize(master)
 
     # Belt and braces: assert the dash rule actually held.
-    blob = json.dumps(master)
+    blob = json.dumps(master, ensure_ascii=False)   # escaped, no dash would ever match
     bad = DASH_RE.findall(blob)
     if bad:
         sys.exit(f"ERROR: {len(bad)} em/en dashes survived sanitization.")

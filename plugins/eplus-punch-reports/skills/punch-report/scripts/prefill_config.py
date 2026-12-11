@@ -90,14 +90,16 @@ def split_project_name(name):
     return "", "", ""
 
 
-def profile_from_package(folder):
-    """client-profile.json from the newest *-Punch-Report-*.zip in folder, or {}."""
+def profile_from_package(folder, project_name=""):
+    """client-profile.json from the newest *-Punch-Report-*.zip in folder, or {}.
+    A package of this project first: a folder can hold another client's report too."""
     best = None
     for f in os.listdir(folder):
         m = re.search(r"-DRAFT-v(\d+)\.(\d+)(?:-\d+)?\.zip$", f, re.I)
         if m:
             p = os.path.join(folder, f)
-            key = (int(m.group(1)), int(m.group(2)), os.path.getmtime(p))
+            same = bool(project_name) and f.lower().startswith(slug(project_name).lower() + "-punch-report-")
+            key = (same, int(m.group(1)), int(m.group(2)), os.path.getmtime(p))
             if best is None or key > best[0]:
                 best = (key, p)
     if not best:
@@ -143,6 +145,15 @@ def main():
     if items is None:
         sys.exit("ERROR: data/items.json not found; run the data steps (run_pipeline.sh) first")
 
+    header = load(os.path.join(ws, "plangrid_mcp", "project.json"), {}) or {}
+    # The connector's get_tasks / pull_tasks packet carries PlanGrid's own project
+    # record in coverage.project (2026-10-29): the address and the project code.
+    packet = load(os.path.join(ws, "plangrid_mcp", "tasks.json"), {})      # a bare list of tasks has no record
+    pg = ((packet.get("coverage") or {}) if isinstance(packet, dict) else {}).get("project") or {}
+    project_name = (args.project_name.strip() or str(pg.get("name") or "").strip()
+                    or str(header.get("name") or "").strip())
+    pn_client, pn_building, pn_ep = split_project_name(project_name)
+
     # The project folder's profile is the client-level record; bring it in once.
     # Since 2026-10-23 it travels inside the package rather than loose in the folder.
     ws_profile = os.path.join(ws, "client-profile.json")
@@ -150,32 +161,27 @@ def main():
         src = os.path.join(args.project_folder, "client-profile.json")
         prof = load(src, None) if os.path.isfile(src) else None
         if prof is None and os.path.isdir(args.project_folder):
-            prof = profile_from_package(args.project_folder) or None
+            prof = profile_from_package(args.project_folder, project_name) or None
         if prof:
             prof["_from_project_folder"] = True
             json.dump(prof, open(ws_profile, "w", encoding="utf-8"), indent=1)
     profile = load(ws_profile, {})
     sources = dict(cfg.get("fact_sources") or {})
-    header = load(os.path.join(ws, "plangrid_mcp", "project.json"), {}) or {}
-    # The connector's get_tasks / pull_tasks packet carries PlanGrid's own project
-    # record in coverage.project (2026-10-29): the address and the project code.
-    pg = ((load(os.path.join(ws, "plangrid_mcp", "tasks.json"), {}) or {}).get("coverage") or {}).get("project") or {}
-    project_name = (args.project_name.strip() or str(pg.get("name") or "").strip()
-                    or str(header.get("name") or "").strip())
-    pn_client, pn_building, pn_ep = split_project_name(project_name)
+    filled = set()      # keys a source has answered in this run: the first source wins, with --force too
 
     def settable(key):
-        return sources.get(key) != "user" and (args.force or missing(cfg.get(key)))
+        return sources.get(key) != "user" and key not in filled and (args.force or missing(cfg.get(key)))
 
     def put(key, value, source):
         if not settable(key):
             return
-        if missing(value):
-            cfg[key] = [] if key == "site_address" else ""
-            sources[key] = "missing"
-        else:
+        if not missing(value):
             cfg[key] = value
             sources[key] = source
+            filled.add(key)
+        elif missing(cfg.get(key)):
+            cfg[key] = [] if key == "site_address" else ""
+            sources[key] = "missing"
 
     # PlanGrid facts
     put("cover_title", project_name, "plangrid")

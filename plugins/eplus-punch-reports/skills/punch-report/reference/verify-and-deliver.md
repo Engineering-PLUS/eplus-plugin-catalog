@@ -38,8 +38,15 @@ reviewer's own cover there is none, so two pages), one item with photos, one ite
 
 ```bash
 python3 scripts/render_preview.py build/<output>-Cover.docx --pages 1
-python3 scripts/render_preview.py build/<output>.docx --pages <photo item>,<no-photo item>
+python3 scripts/render_preview.py build/<output>.docx --pages <page of a photo item>,<page of a no-photo item>
 ```
+
+`--pages` takes page numbers of this preview, not item numbers. Page 1 of the
+body is blank, the contents start on page 2 (a long list runs onto a second
+page), item 1 comes next, normally on page 3, and each later item one page
+further plus any "(continued)" photo pages before it. An item 1 with photos is
+the easy choice. With `cover_mode: none` there is no blank page, so everything
+is one page earlier.
 
 Look at them and write one line each. Widen only when a layout constant in
 the renderer changed. It rasterises to PNG via a scratch-dir PDF which it deletes. A full PDF for
@@ -94,15 +101,23 @@ exported by hand.
 
 ```bash
 #   reviewer edits the yellow columns of build/<report>-Review.xlsx
-python3 scripts/review_sheet.py import build build/<report>-Review.xlsx
+python3 scripts/review_sheet.py import build "<returned sheet>.xlsx"
 RENDER_ONLY=1 bash scripts/run_pipeline.sh
 ```
 
+Read what the import prints (`imported : 3 reworded, 1 dropped, 1 added, order
+changed`) and give the user those counts. Only cells the reviewer changed are
+taken. Wording and dropped items go to `data/drafted_items.json`, order and added
+rows to `data/review_sheet.json`, so they survive every later render. An edited
+sheet left in `build/` and never imported is kept as
+`<report>-Review-edited-<time>.xlsx` and named in the finish list.
+
 Yellow cells editable, grey generated and ignored on import, so photo paths and
 sheet clips cannot be corrupted by editing the sheet. `Include? = N` drops an
-item, `Order` (spaced by 10) reorders, a row with no PlanGrid ref inserts one.
+item (so does deleting its row), `Order` (spaced by 10) reorders, a row with no
+PlanGrid ref inserts one, shown as R1, R2 and so on.
 Date Recorded and the deleted-in-PlanGrid flag are shown as grey columns. A
-timestamped `.bak.json` is written before anything changes.
+timestamped `.bak.json` is written in `data/` before anything changes.
 
 ### Step 10 — Deliver the draft, the issues list, and the handoff
 
@@ -112,9 +127,10 @@ the review `.xlsx`, the issues list and `client-profile.json` with the rest of
 the workspace (`--review-sheet` also puts the sheet beside the report, only
 when the user asks). The verifier already checked the cover file beside the
 body (EP number present, building present, dates MM/DD/YYYY, no draft
-warning, no Word-only defects). A stapled PDF is offered, never assumed: `scripts/staple_pdf.py`
-replaces the body PDF's blank page 1 with the cover PDF once the user has both
-and has said yes.
+warning, no Word-only defects). A PDF is made only when the user asks for one,
+and the run does not offer it. For a stapled one, `scripts/staple_pdf.py
+<cover.pdf> <body.pdf>` replaces the body PDF's blank page 1 with the cover PDF
+once both exist.
 
 ```bash
 python3 scripts/package.py <workspace> "<deliver to>"      # timeout_ms: 600000, never in the background
@@ -145,16 +161,16 @@ from the folder once the new zip is verified, so the folder holds the current
 version and the inputs. When the app has not allowed deletes there
 yet it prints `CLEANUP PENDING` with a message naming every file to be deleted
 and why; post it as written before asking for the permission, then `--prune`
-(`run-order.md`, section 8). It refuses to
-overwrite a delivery of the same name unless `--replace` is passed (and that only
-when the user has said the earlier copy should be replaced), and `--dry-run`
+(`run-order.md`, section 8). It never overwrites a delivery of the same name:
+the new files get a `-2`, `-3` suffix, unless `--replace` is passed (and that
+only when the user has said the earlier copy should be replaced). `--dry-run`
 shows the manifest first. Do not copy files across by hand before or after it.
 
 **Every later delivery goes through `update_report.py --deliver`**, for a
 change asked for after the run's one delivery. It re-renders
 what changed, steps the version up (v0.1 to v0.2) when the current name is
-already in the destination, and packages beside the earlier delivery, which
-is never overwritten. `--deliver "<folder>"` also moves a report built into
+already in the destination, and packages the new version; the earlier one is
+never overwritten, it moves into the new package as above. `--deliver "<folder>"` also moves a report built into
 the session outputs folder to a project folder the user connects afterwards.
 
 **The questions come before the delivery** (`run-order.md`, section 7): what

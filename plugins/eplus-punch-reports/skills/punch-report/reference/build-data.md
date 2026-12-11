@@ -88,7 +88,10 @@ Do not ask for `detail="full"` in a report run.
    package, or last week's run said the photo host was blocked. Reachability is
    a property of the seat on the day. The originals are full resolution; the
    fallback below yields about 350 x 620 px, which is visibly soft in the
-   rendered grid.
+   rendered grid. If it ends with `PARTIAL`, run the same command again: it
+   stops itself before the shell's time limit and picks up where it left off.
+   Photos that failed with a 403 or 404 have expired links: call `get_tasks`
+   again, then rerun it.
 4. **Only if the fetch reported failures**, recover the missing photos and the
    sheet names from the Task Report PDF:
    ```bash
@@ -119,16 +122,20 @@ Do not ask for `detail="full"` in a report run.
 ### Step 1 — Consolidate
 
 ```bash
-python3 scripts/consolidate.py <pull_dir> -o data/items.json [--only 11-30]
+python3 scripts/consolidate.py <pull_dir> -o data/items.json --keep-deleted [--only 11-30]
 ```
+
+`bash scripts/run_pipeline.sh` runs this step, Step 2 and Step 6; run one alone
+only to redo it.
 
 Commands here are written `python3 …` because the pipeline runs in the Linux
 sandbox; `run_pipeline.sh`, `smoke_test.sh` and `install_deps.sh` resolve the
 interpreter themselves, and on a Windows host the same commands are `python …`.
 
 `--only` accepts ranges and comma lists and is **the only place scope lives**.
-Three more rules, from the user's own words or the client profile, all passed through by
-`run_pipeline.sh` (`SCOPE`, `TITLE`, `CREATED_AFTER`, `DROP_PHRASES`):
+Three more rules, from the user's own words or the client profile. You set them as
+variables in front of `run_pipeline.sh` (`SCOPE`, `TITLE`, `CREATED_AFTER`,
+`DROP_PHRASES`, its phrases separated by `;`), which passes them on:
 
 - `--title "Visit 2"` keeps only items with that title (the walk marker).
 - `--created-after 2026-08-31` keeps only items created after that date.
@@ -156,7 +163,10 @@ It emits one record per live item (number, description, sheet ref, pin stamp,
 status, photos resolved to files on disk with capture time and photographer)
 plus a triage summary. Read the summary first — `photo_only`, `no_photos` and
 `with_room` tell you immediately how much of this report must be drafted from
-images.
+images. (`no_photos` there means neither a description nor a photo; an authored
+pin without a photo counts as `described`.) Near misses, pins named in the
+scope but not in the pull (`NOT IN THE PULL`), and two tasks with one number
+(`SHARED NUMBERS`) go in the finish list; none of them is a reason to stop.
 
 It handles two pull shapes automatically, both of which quietly corrupt a report
 if missed:
@@ -223,10 +233,12 @@ rather than assuming. **A task number printed as a heading more than once** (two
 PlanGrid tasks sharing a number) gets no clip at all rather than a guessed one: it
 is listed as missing, named in the "duplicate headings" line, and recorded under
 `collisions` in `build/sheet_clip_similarity.json` and in the run record. Check by
-hand which drawing belongs to which task. It also **exits non-zero on byte-identical clips for two
-different pins** (every emitted clip is sha1-hashed): that has shipped once, two
-items showing the same drawing, one of them therefore wrong, and nobody caught
-it by eye.
+hand which drawing belongs to which task. It also **exits non-zero when two
+different pins get the same clip from one place in the PDF** (every emitted clip
+is sha1-hashed): that has shipped once, two items showing the same drawing, one
+of them therefore wrong, and nobody caught it by eye. Two pins dropped on the
+same spot, each with its own page and its own copy of the drawing, are kept and
+listed under `pins on the same spot`.
 
 It also writes `build/sheet_clip_similarity.json`: pairs of clips whose
 difference hashes are within a small Hamming distance are `near_identical`,

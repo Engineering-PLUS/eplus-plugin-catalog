@@ -46,6 +46,17 @@ wording. That check is implemented below and it is the reason verbatim lifting
 was safe on this project. build_master.py applies the same check again to any
 entry whose origin is reviewer_final or user_reviewed.
 
+What it writes
+--------------
+The recovered wording goes INTO data/drafted_items.json: only the title,
+description and corrective action of the items it matched change (origin
+reviewer_final). Every other entry, editor notes, merges and omitted pins stay
+as they are, and a timestamped .bak.json is written first. Until 0.9.18 the
+file was replaced by the matched items alone, so the next render failed and the
+merges, the dropped pins and every photo-less item's draft were gone. An item
+with no photo is matched by its exact title, else by its exact description;
+whatever could not be matched is named and keeps its earlier wording.
+
 Items the reviewer merged (one report item matching photos from two pins) are
 SKIPPED here. Encode them as a "merges" block in drafted_items.json
 ({"items": [...], "merges": [{"into": N, "from": M, "drop_photos": [...]}]}),
@@ -59,24 +70,23 @@ Usage:
         [--report-map]
 """
 import argparse
+import datetime
+import html
 import json
 import os
 import re
+import shutil
+import sys
 import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from build_master import sanitize  # the one that will judge this text at the next build
 
 P_RE = re.compile(r'<w:p[ >].*?</w:p>', re.S)
 HEAD_RE = re.compile(r'<w:pStyle w:val="Heading1"/>')
 
-# Mirrors build_master.py. Keep in sync, or import it directly once this script
-# lives beside it in scripts/.
-DASH_RE = re.compile(r"[–—]")
-
-
-def sanitize(s):
-    s = DASH_RE.sub(",", s)
-    s = re.sub(r" - ", ", ", s)
-    s = re.sub(r"\s{2,}", " ", s)
-    return s.strip()
+# Where the corrective action ends: the note box, the photo block, or a continuation page.
+AFTER_CA_RE = re.compile(r"^(EDITOR'S NOTE|Photos(,? see following page| \(continued\))?$|Photo \d+|Item \d+ \(continued\))")
 
 
 # ----------------------------------------------------------------- docx parsing
@@ -92,7 +102,10 @@ def parse_reviewed(path):
     bounds = heads + [len(paras)]
 
     def txt(p):
-        return ''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', p))
+        # a typed line break or tab counts as one; entities come back as the characters they are
+        p = re.sub(r'<w:br/>|<w:cr/>', '<w:t>\n</w:t>', p)
+        p = re.sub(r'<w:tab/>', '<w:t> </w:t>', p)
+        return html.unescape(''.join(re.findall(r'<w:t(?: [^>]*)?>([^<]*)</w:t>', p)))
 
     out = []
     for k in range(len(heads)):
@@ -100,30 +113,36 @@ def parse_reviewed(path):
         chunk = [paras[i].group(0) for i in range(lo, hi)]
         texts = [txt(p).strip() for p in chunk]
 
-        media = []
-        for p in chunk:
+        if 'Item Description' not in texts:
+            continue                      # a visit section title, also Heading 1
+        media = []                        # (paragraph index, file)
+        for i, p in enumerate(chunk):
             for rid in re.findall(r'r:embed="([^"]+)"', p):
                 if rel_map.get(rid):
-                    media.append(rel_map[rid])
+                    media.append((i, rel_map[rid]))
 
-        def after(label):
-            for i, t in enumerate(texts):
-                if t == label:
-                    for j in range(i + 1, len(texts)):
-                        if texts[j]:
-                            return texts[j]
-            return None
+        def after(label, stop):
+            """Every paragraph between this label and the next one, one per line."""
+            if label not in texts:
+                return None
+            got = []
+            for i in range(texts.index(label) + 1, len(texts)):
+                if stop(texts[i]) or 'r:embed=' in chunk[i]:
+                    break
+                if texts[i]:
+                    got.append(re.sub(r'[ \t]*\n\s*', '\n', texts[i]))
+            return '\n'.join(got) or None
 
+        body = texts.index('Item Description')
         out.append({
-            'item_number': k + 1,
+            'item_number': len(out) + 1,
             'title': texts[0],
-            'description': after('Item Description'),
-            'corrective_action': after('Corrective Action'),
-            'sheet_field': after('Drawing Sheet'),
-            # The FIRST embedded image in an item is the sheet clip; the rest are
-            # photos. Relied on by the renderer's layout and stable in practice.
-            'clip_media': media[0] if media else None,
-            'photo_media': media[1:],
+            'description': after('Item Description', lambda t: t == 'Corrective Action'),
+            'corrective_action': after('Corrective Action', AFTER_CA_RE.match),
+            # The pin clip sits in the table above the description; photos come after
+            # it. An item with no clip has no first image to skip.
+            'clip_media': next((m for i, m in media if i < body), None),
+            'photo_media': [m for i, m in media if i > body],
             'captions': [t for t in texts if re.match(r'^Photo \d+', t)],
         })
     return out, path
@@ -135,7 +154,7 @@ def signature(path):
     do not dominate. Pure Python on purpose: numpy is not a pipeline dependency."""
     from PIL import Image
     im = Image.open(path).convert('L').resize((32, 32))
-    vals = [float(v) for v in im.getdata()]
+    vals = [float(v) for v in im.tobytes()]
     mean = sum(vals) / len(vals)
     std = (sum((v - mean) ** 2 for v in vals) / len(vals)) ** 0.5 or 1.0
     return [v / std for v in vals]
@@ -146,7 +165,7 @@ def distance(a, b):
     return sum((x - y) ** 2 for x, y in zip(a, b)) / len(a)
 
 
-def match_photos(reviewed, docx_path, thumbs_dir, items):
+def match_photos(reviewed, docx_path, thumbs_dir, items, absorbed, max_distance):
     import tempfile
 
     thumbs = {}
@@ -157,25 +176,26 @@ def match_photos(reviewed, docx_path, thumbs_dir, items):
     uid_to_pin = {}
     for it in items:
         for p in it['photos']:
-            uid_to_pin[p['uid']] = it['number']
+            # a pin already merged into another: its photos are the other item's
+            uid_to_pin[p['uid']] = absorbed.get(it['number'], it['number'])
 
     scratch = tempfile.mkdtemp(prefix='reviewed_media_')
     with zipfile.ZipFile(docx_path) as z:
         for name in z.namelist():
-            if name.startswith('word/media/'):
+            if name.startswith('word/media/') and not name.endswith('/'):
                 with open(os.path.join(scratch, os.path.basename(name)), 'wb') as fh:
                     fh.write(z.read(name))
 
     for rec in reviewed:
         hits = []
-        for m in rec['photo_media']:
+        for m in rec['photo_media'] if thumbs else []:
             sig = signature(os.path.join(scratch, m))
             best = min(((uid, distance(sig, t))
                         for uid, t in thumbs.items()), key=lambda x: x[1])
             hits.append({'media': m, 'uid': best[0], 'distance': round(best[1], 4),
                          'pin': uid_to_pin.get(best[0])})
         rec['photo_matches'] = hits
-        rec['pins'] = sorted({h['pin'] for h in hits if h['pin'] is not None})
+        rec['pins'] = sorted({h['pin'] for h in hits if h['pin'] is not None and h['distance'] <= max_distance})
     return reviewed
 
 
@@ -196,8 +216,25 @@ def main():
 
     items = json.load(open(args.items, encoding='utf-8'))
     reviewed, path = parse_reviewed(args.reviewed_docx)
-    reviewed = match_photos(reviewed, path, args.thumbs, items)
+    doc = {'items': []}
+    if os.path.isfile(args.out):
+        doc = json.load(open(args.out, encoding='utf-8'))
+        doc = doc if isinstance(doc, dict) else {'items': doc}
+    drafts = {int(d['number']): d for d in doc.setdefault('items', [])}
+    absorbed = {m['from']: m['into'] for m in doc.get('merges') or []}
+    out_already = {int(n) for n in doc.get('omit') or []} | set(absorbed)
+    reviewed = match_photos(reviewed, path, args.thumbs, items, absorbed, args.max_distance)
+    # An item with no photo to go by: its exact title, else its exact description,
+    # when exactly one draft nobody else matched reads the same.
+    for field in ('title', 'description'):
+        for rec in reviewed:
+            taken = {p for r in reviewed for p in r['pins']} | out_already
+            same = [n for n, d in drafts.items() if n not in taken and rec[field]
+                    and sanitize(d.get(field) or '') == sanitize(rec[field])]
+            if not rec['pins'] and len(same) == 1:
+                rec['pins'] = same
 
+    in_doc = {p for rec in reviewed for p in rec['pins']}
     print(f'{len(reviewed)} items recovered from {os.path.basename(path)}\n')
     problems = []
     for rec in reviewed:
@@ -215,16 +252,31 @@ def main():
                             f"automatically.")
         if not rec['pins']:
             problems.append(f"item {rec['item_number']}: no pin matched, "
-                            f"possibly an item the reviewer wrote by hand.")
+                            f"possibly an item the reviewer wrote by hand. "
+                            f"NOT imported: {rec['title']!r}")
+    gone = sorted(set(drafts) - in_doc - out_already - {i['number'] for i in items if i.get('deleted_in_plangrid')})
+    if gone:
+        problems.append("in the drafts but not matched in the reviewed document: " + ', '.join(f'#{n}' for n in gone)
+                        + ". Their earlier wording is kept; if the reviewer deleted them: update_report.py --drop "
+                        + ','.join(map(str, gone)))
 
     # Photos present in the pull but absent from the reviewed document were
     # deliberately deleted by the reviewer. Surface, never silently restore.
-    used = {h['uid'] for rec in reviewed for h in rec['photo_matches']}
-    dropped = [(it['number'], p['title']) for it in items
+    used = {h['uid'] for rec in reviewed for h in rec['photo_matches'] if h['distance'] <= args.max_distance}
+    dropped = [(it['number'], p['title']) for it in items if absorbed.get(it['number'], it['number']) in in_doc
                for p in it['photos'] if p['uid'] not in used]
     if dropped:
         print(f'\nphotos in the pull but NOT in the reviewed document '
               f'(reviewer deleted these, do not restore): {dropped}')
+
+    claimed = [r['pins'][0] for r in reviewed if len(r['pins']) == 1]
+    split = {n for n in claimed if claimed.count(n) > 1}
+    for n in sorted(split):
+        problems.append(f'#{n} matches more than one item, the reviewer split it. NOT imported; its earlier wording is kept')
+    for rec in reviewed:
+        for f in ('description', 'corrective_action'):
+            if rec['pins'] and not rec[f]:
+                problems.append(f"item {rec['item_number']}: no {f.replace('_', ' ')} in the reviewed document; the earlier one is kept")
 
     if problems:
         print('\nNEEDS A DECISION:')
@@ -234,33 +286,35 @@ def main():
     if args.report_map:
         return
 
-    drafted, unsafe = [], []
+    changed, unsafe, n_in = [], [], 0
     for rec in reviewed:
-        if len(rec['pins']) != 1:
+        if len(rec['pins']) != 1 or rec['pins'][0] in split:
             continue
+        n_in += 1
         pin = rec['pins'][0]
-        for field in ('title', 'description', 'corrective_action'):
-            v = rec[field] or ''
+        got = {f: rec[f] for f in ('title', 'description', 'corrective_action') if rec[f]}
+        for field, v in got.items():
             if sanitize(v) != v:
                 unsafe.append(f"item {rec['item_number']} {field}: build_master's "
-                              f"sanitizer would alter approved wording")
-        drafted.append({
-            'number': pin,
-            'title': rec['title'],
-            'description': rec['description'],
-            'corrective_action': rec['corrective_action'],
-            # build_master.py must treat this as untouchable.
-            'origin': 'reviewer_final',
-            'confidence': 'reviewer approved',
-        })
+                              f"sanitizer would alter approved wording: {v!r}")
+        entry = drafts.setdefault(pin, {'number': pin})
+        changed += [f'#{pin} {f}' for f, v in got.items() if entry.get(f) != v]
+        # build_master.py must treat this as untouchable.
+        entry.update({f: sanitize(entry.get(f) or '') for f in ('title', 'description', 'corrective_action') if f not in got})
+        entry.update(got, origin='reviewer_final', confidence='reviewer approved')
 
     if unsafe:
         raise SystemExit('REFUSING TO WRITE. The sanitizer would change the '
                          "reviewer's text:\n  " + '\n  '.join(unsafe))
 
-    drafted.sort(key=lambda d: d['number'])
-    json.dump(drafted, open(args.out, 'w', encoding='utf-8'), indent=2)
-    print(f'\nwrote {len(drafted)} reviewer_final items -> {args.out}')
+    doc['items'] = [drafts[n] for n in sorted(drafts)]
+    if os.path.isfile(args.out):
+        bak = f'{args.out}.{datetime.datetime.now():%Y%m%d_%H%M%S}.bak.json'
+        shutil.copy2(args.out, bak)
+        print(f'\nbackup: {bak}')
+    with open(args.out, 'w', encoding='utf-8') as fh:
+        json.dump(doc, fh, indent=2, ensure_ascii=False)
+    print(f"wrote {n_in} reviewer_final items of {len(drafts)} -> {args.out}; wording changed: {', '.join(changed) or 'none'}")
     print('Items spanning multiple pins were SKIPPED and must be encoded as a '
           'merges block in drafted_items.json before re-running.')
     print('PROTOTYPE: check every recovered entry against the reviewed document '

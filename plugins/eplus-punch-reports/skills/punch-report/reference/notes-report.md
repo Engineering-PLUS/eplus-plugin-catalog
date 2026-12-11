@@ -14,6 +14,7 @@ below waits on the user.
 ## 1. Workspace and inputs
 
 ```bash
+S="$HOME/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-punch-reports/skills/punch-report"
 python3 "$S/scripts/locate_inputs.py" "<what the user typed>"     # route: photos and notes
 bash "$S/scripts/init_workspace.sh" <workspace>
 cd <workspace>/_pipeline && bash scripts/install_deps.sh
@@ -47,8 +48,11 @@ entry per deficiency, **in the order the notes give them**:
   order or time; a photo you cannot place goes on no item and into the finish
   list. An item with no photo gets an empty paste row (leave `photos` empty).
 - **Location** is whatever the notes say (room, cabinet, grid line); leave it
-  empty rather than guess. **Date** is the walk date from the notes or the
-  photos' dates; empty if neither says.
+  empty rather than guess. **Date** is the walk date from the notes, the
+  user's words ("today's walk") or the photos' dates, as `YYYY-MM-DD`; empty if
+  none says. If the render then stops on "every item carries a pin date", show
+  the draft in `build/`, ask for the walk date, put it in the notes file and run
+  section 3 again.
 - Precedent (`drafting.md` Step 5) applies as usual when the punch-history
   tools are loaded.
 
@@ -66,6 +70,12 @@ copies the photos to `../notes_photos/` (the package carries them),
 normalises them, and sets `"sheet_clips": false`. A project name in the EPLUS
 form `CLIENT - BUILDING - EP no` fills the cover's client, building and EP
 number; otherwise they show `[MISSING: ...]` and the finish list asks.
+
+To add or correct a note later, edit your notes file and run
+`notes_to_items.py` again: reviewed wording, dropped items and merges are carried
+over, and anything it could not match is printed under `NOT KEPT`. For wording
+alone use `update_report.py --item N ...`. Photos it cannot read (iPhone `.heic`
+among them) are left out and named in the output; say so in the finish list.
 
 ## 4. Paperwork, questions, delivery
 

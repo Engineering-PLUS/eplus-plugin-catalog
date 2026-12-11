@@ -25,6 +25,7 @@ were embedded, or inspect the footer. Those are what render_preview.py is for.
 Usage:
     python3 verify_report.py build/<Project>-Punch-Report-DRAFT-v0.1.docx
 """
+import html
 import json
 import os
 import re
@@ -77,7 +78,8 @@ def main():
             cfg = {}
 
     # visible text only, so XML attributes cannot create false positives
-    text = " ".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", doc))
+    # unescaped, so "Data Hall 1 & 2" is compared as it reads and not as "&amp;"
+    text = html.unescape(" ".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", doc)))
     norm = re.sub(r"\s+", " ", text)
 
     # Visit sections, derived exactly as gen_report.js derives them, so the
@@ -88,7 +90,7 @@ def main():
     elif cfg.get("visit_sections") == "by_date":
         last, n = object(), 0
         for m in master:
-            d = m.get("date_recorded")
+            d = m.get("date_recorded") or None
             if d != last:
                 n += 1
                 visit_titles.append(f"Site Visit {n}, {d or 'date not recorded'}")
@@ -100,7 +102,11 @@ def main():
     pagerefs = re.findall(r"PAGEREF\s+(\w+)", doc)
     bookmarks = set(re.findall(r'w:bookmarkStart[^>]*w:name="((?:punchitem|visit)\d+)"', doc))
     media = [n for n in z.namelist() if n.startswith("word/media/")]
-    expected_photos = sum(len(m["photo_paths"]) for m in master)
+    # Pictures in the body, not files in word/media/: that folder also holds the
+    # letterhead and the clips, so a lost photo never brought the count down.
+    unavailable = norm.count("[image unavailable]")
+    clips = 0 if cfg.get("sheet_clips") is False else sum(not m.get("blank") for m in master) - norm.count("(no pin clip)")
+    expected_drawings = sum(len(m["photo_paths"]) for m in master) - unavailable + clips
 
     checks = []
 
@@ -113,9 +119,13 @@ def main():
     checks.append(("Date Recorded populated from the pin date", n_na <= len(undated),
                    f"{n_na} item(s) read 'Date Recorded N/A' but only {len(undated)} lack a pin date "
                    f"{undated}; rebuild the master (build_master.py writes date_recorded)"))
-    if undated:
+    # A report from notes and photos has no pins, and a row a reviewer added has no pin:
+    # a date nobody gave is a question for the finish list, not a broken pull.
+    no_pin = [m["plangrid_ref"] for m in master if cfg.get("sheet_clips") is False or m.get("origin") == "reviewer_added"]
+    lost = [r for r in undated if r not in no_pin]
+    if lost:
         checks.append(("every item carries a pin date (created_at)", False,
-                       f"missing on {undated}; the pull's created_at did not reach items.json"))
+                       f"missing on {lost}; the pull's created_at did not reach items.json"))
 
     # Deleted pins kept (deleted_pins keep) are bannered, one banner per pin, and
     # nothing else is.
@@ -126,7 +136,7 @@ def main():
 
     # Visit section titles appear in the body when configured.
     for t in visit_titles:
-        checks.append((f"visit section present: {t}", t in norm, "title not found in the body text"))
+        checks.append((f"visit section present: {t}", re.sub(r"\s+", " ", t) in norm, "title not found in the body text"))
 
     # content integrity
     checks.append(("no em or en dashes", not DASH_RE.findall(text),
@@ -139,7 +149,7 @@ def main():
         # Human-approved wording is exempt here exactly as in build_master.py;
         # update_report.py marks every user edit user_reviewed, so without this
         # the verifier could fail a sentence the build already accepted.
-        if m.get("origin") in ("reviewer_final", "user_reviewed"):
+        if m.get("origin") in ("reviewer_final", "user_reviewed", "reviewer_added"):
             continue
         for pat in VOICE_BANNED:
             hit = re.search(pat, m["description"], re.I)
@@ -235,8 +245,11 @@ def main():
     checks.append(("one page break per item",
                    doc.count("<w:pageBreakBefore/>") >= n_items,
                    f"got {doc.count('<w:pageBreakBefore/>')}"))
-    checks.append(("all photos embedded", len(media) >= expected_photos,
-                   f"{len(media)} media vs {expected_photos} photos"))
+    checks.append(("all photos embedded" + (f", {unavailable} marked unavailable (listed in the finish list)" if unavailable else ""),
+                   doc.count("<w:drawing>") >= expected_drawings,
+                   f"{doc.count('<w:drawing>')} pictures in the body, expected {expected_drawings}"))
+    empty = [t for t in re.findall(r"<w:tbl>(?:(?!<w:tbl>).)*?</w:tbl>", doc, re.S) if not re.search(r"<w:tr[ >]", t)]
+    checks.append(("no table without rows", not empty, f"{len(empty)} found"))
 
     # Letterhead must be native, not a pasted strip. The renderer builds it as a
     # two-column table in the header (EP logo + URL images left, "Technology
@@ -266,9 +279,11 @@ def main():
     # with it) and nowhere else. The body is verified here; the cover file, when
     # one was written, is verified below.
     ep_no = str(cfg.get("ep_project_no") or "").strip()
+    # whole number only: 27625 is not "in" a cabinet called 127625
+    ep_re = re.compile(rf"(?<!\d){re.escape(ep_no)}(?!\d)")
     if ep_no and not ep_no.startswith("<"):
         checks.append(("EP project number not in the body (cover only)",
-                       ep_no not in norm,
+                       not ep_re.search(norm),
                        f"'{ep_no}' appears in the body text"))
 
     # Page 1 of the body is blank in every cover_mode but "none": its own section
@@ -289,15 +304,15 @@ def main():
     if cover_mode == "template" and os.path.isfile(cover_path):
         cz = zipfile.ZipFile(cover_path)
         cdoc = cz.read("word/document.xml").decode("utf8")
-        ctext = re.sub(r"\s+", " ", " ".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", cdoc)))
+        ctext = re.sub(r"\s+", " ", html.unescape(" ".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", cdoc))))
         cids = [m.group(1) for m in re.finditer(r'<wp:docPr\b[^>]*id="(\d+)"', cdoc)]
         checks.append(("cover: no schema-illegal element names", "<undefined" not in cdoc, "found <undefined>"))
         checks.append(("cover: wp:docPr ids are unique", len(cids) == len(set(cids)), f"{cids}"))
         checks.append(("cover: one section", cdoc.count("<w:sectPr") == 1,
                        f"{cdoc.count('<w:sectPr')} sections; the cover is one page"))
         if ep_no and not ep_no.startswith("<"):
-            checks.append(("cover: EP project number present", ep_no in ctext, f"'{ep_no}' missing from the cover"))
-        sub = str(cfg.get("cover_subtitle") or "").strip()
+            checks.append(("cover: EP project number present", bool(ep_re.search(ctext)), f"'{ep_no}' missing from the cover"))
+        sub = re.sub(r"\s+", " ", str(cfg.get("cover_subtitle") or "")).strip()
         if sub and not sub.startswith("<"):
             checks.append(("cover: building / subtitle present", sub in ctext, f"'{sub}' missing"))
         # Every walk date in the pull is on the cover: a two-day walk shows both
@@ -328,7 +343,7 @@ def main():
                        "the draft block belongs in the first Editor's Note, not on the cover"))
         # Template hint text ("<Client and project as it reads ...>") must never
         # reach the cover; an unknown fact renders as a red [MISSING: ...] marker.
-        checks.append(("cover: no template placeholder text", "&lt;" not in ctext and "<" not in ctext,
+        checks.append(("cover: no template placeholder text", "<" not in ctext,
                        "a '<...>' template hint is on the cover; set the field or leave it empty"))
         # distinct markers: a coversheet's text boxes carry each field twice (Word's drawing and its fallback)
         n_missing = len(set(re.findall(r"\[MISSING: [^\]]+\]", ctext)))

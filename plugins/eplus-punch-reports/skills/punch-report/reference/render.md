@@ -11,8 +11,9 @@ RENDER_ONLY=1 bash scripts/run_pipeline.sh
 ```
 
 That runs `build_master.py`, `gen_report.js`, `fix_bookmark_ids.py`,
-`verify_report.py` and the review-sheet export (`build/<report>-Review.xlsx`)
-in order, and is the only supported way to render: a bare
+`fill_cover.py`, `verify_report.py`, `run_record.py`, the review-sheet export
+(`build/<report>-Review.xlsx`) and `finish_list.py` in order, and is the only
+supported way to render: a bare
 `node scripts/gen_report.js build` leaves duplicate bookmark ids in the file
 and skips the verifier. `bash scripts/run_pipeline.sh` without the variable
 runs the data steps first.
@@ -66,8 +67,8 @@ exported body PDF gets replaced by the coversheet (in Bluebeam, or with
 counted that page, "Page 2 of 10" stays right with no field tricks. Never put
 a header or footer on that section.
 
-Read the `docx` skill for mechanics and `eplus-branding` for styling
-if you need to modify the renderer. Its defaults are all learned the hard way —
+The renderer is not edited during a run: a layout need no config key covers is
+an Open question and a `report_issue`. Its defaults are all learned the hard way —
 **do not re-derive them**:
 
 **The cover is EPLUS's own coversheet, filled in, never drawn.** Until

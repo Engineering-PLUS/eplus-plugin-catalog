@@ -81,7 +81,14 @@ the new one: each package would carry every earlier package and the size
 compounds (field result 2026-10-06: v0.2 had to carry v0.1's 130 MB zip). The
 new package is the current workspace, so an earlier package is superseded:
 its name is listed in previous-versions/SUPERSEDED.txt and it is removed from
-the folder with the earlier body, cover and review sheet. The desktop app allows deletes in a connected folder only
+the folder with the earlier body, cover and review sheet. The versions that
+only the earlier package still held (its own previous-versions/, and its body
+and cover if they are no longer in the folder) are written into the new one
+first: until 0.9.18 they went with it, so v0.1 was gone once v0.3 was delivered.
+An earlier package of a DIFFERENT walk (it reports pins this workspace knows
+nothing about) is not superseded: it and its report files stay where they are.
+A report file somebody edited in Word since it was delivered is named, because
+its edits are in previous-versions/ and not in the new report. The desktop app allows deletes in a connected folder only
 after the user grants it once per folder; until then the script prints
 CLEANUP PENDING with the files and the follow-up command,
 `package.py --prune <destination>`, which removes exactly the files the newest
@@ -95,6 +102,9 @@ is missing, if no rendered .docx exists, or if the zip written does not contain
 every file that was counted.
 """
 import argparse
+import html
+import io
+import json
 import os
 import re
 import shutil
@@ -123,6 +133,10 @@ STORED_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".pdf", ".
                    ".docx", ".xlsx", ".pptx", ".gz")
 STRAY_PIPELINE_DIRS = {"template", "templates"}
 PIPELINE_SUPPLIED_DIRS = {"covers"}
+PREV = "previous-versions/"
+SUPERSEDED = PREV + "SUPERSEDED.txt"
+# export_pdf.py's copies (and their stapled form); a PDF the user exported from Word is theirs
+CONVENIENCE_RE = re.compile(r"-convenience(?:-stapled|-\d+)*\.pdf$", re.I)
 
 
 def newest(paths):
@@ -131,7 +145,10 @@ def newest(paths):
 
 
 def find_deliverables(ws):
-    """Newest body .docx and .xlsx the pipeline produced, wherever it put them."""
+    """The body .docx the config names (else the newest one) and the newest .xlsx.
+
+    The config first: a reviewer's returned .docx saved into the workspace is
+    newer than the render and used to be delivered as the report."""
     build = os.path.join(ws, "_pipeline", "build")
     pipe = os.path.join(ws, "_pipeline")
     docx, xlsx = [], []
@@ -148,7 +165,12 @@ def find_deliverables(ws):
                 docx.append(p)
             elif f.lower().endswith(".xlsx"):
                 xlsx.append(p)
-    return newest(docx), newest(xlsx)
+    try:
+        with open(os.path.join(build, "report.config.json"), encoding="utf-8") as f:
+            named = os.path.join(build, json.load(f).get("output_filename") or "")
+    except (OSError, ValueError, AttributeError):
+        named = ""
+    return (named if os.path.isfile(named) else newest(docx)), newest(xlsx)
 
 
 def collect(ws, keep_files):
@@ -174,6 +196,8 @@ def collect(ws, keep_files):
                 reason = "cache or scratch"
             elif d.startswith("_") and full != pipe:
                 reason = "name starts with _ (worker scratch)"
+            elif dirpath == ws and d == PREV.rstrip("/"):
+                reason = "earlier versions, carried on their own"
             elif dirpath == pipe and d in STRAY_PIPELINE_DIRS:
                 reason = "template stamped into the wrong place"
             elif dirpath == pipe and d in PIPELINE_SUPPLIED_DIRS:
@@ -200,6 +224,8 @@ def collect(ws, keep_files):
                 reason = "name starts with _ (worker scratch)"
             elif low.endswith((".docx", ".xlsx")) and os.path.abspath(full) not in keep_abs:
                 reason = "earlier render, not the delivered file"
+            elif dirpath == build and CONVENIENCE_RE.search(low) and os.path.abspath(full) not in keep_abs:
+                reason = "convenience PDF, not delivered"
             elif used and os.path.abspath(dirpath) == pull_photos and f not in used:
                 reason = "photo of a pin outside this report's scope"
             if reason:
@@ -213,7 +239,6 @@ def scope_photos(ws):
     """File names of the photos the report's items use (data/items.json), or an
     empty set when there is no items.json yet (then every photo is kept)."""
     try:
-        import json
         with open(os.path.join(ws, "_pipeline", "data", "items.json"), encoding="utf-8") as f:
             items = json.load(f)
     except (OSError, ValueError):
@@ -249,13 +274,13 @@ def free_suffix(dest, stem, names):
         n += 1
 
 
-PREV = "previous-versions/"
 DRAFT_STEM_RE = re.compile(r"^(?P<base>.+?)-DRAFT-v(?P<a>\d+)\.(?P<b>\d+)$", re.I)
 
 
-def superseded(dest, stem, keep_names):
+def superseded(dest, stem, keep_names, ws):
     """Earlier deliveries of the same report in dest: every version up to this one,
-    as (files to carry under previous-versions/, earlier packages to retire).
+    as (files to carry under previous-versions/, earlier packages to retire, and
+    {package: its pins} for the packages of another walk, left alone with their files).
     Earlier .zip packages are never carried: see the module docstring.
 
     Field result 2026-09-23: after a v0.2 delivery the project folder held ten
@@ -265,10 +290,11 @@ def superseded(dest, stem, keep_names):
     """
     m = DRAFT_STEM_RE.match(stem)
     if not m or not os.path.isdir(dest):
-        return [], []
+        return [], [], {}
     base, cur = m.group("base"), (int(m.group("a")), int(m.group("b")))
     b = re.escape(base)
-    versioned = re.compile(rf"^{b}-DRAFT-v(\d+)\.(\d+)(?:-\d+)?(?:-Cover|-Review)?\.(?:docx|zip|xlsx)$", re.I)
+    versioned = re.compile(rf"^{b}-DRAFT-v(\d+)\.(\d+)(?:-\d+)?(?:(?:-Cover|-Review)?\.(?:docx|zip|xlsx)"
+                           r"|(?:-Cover)?-convenience(?:-stapled|-\d+)*\.pdf)$", re.I)
     sheet = re.compile(rf"^{b}-Review(?:-\d+)?\.xlsx$", re.I)
     out, zips = [], []
     for f in sorted(os.listdir(dest)):
@@ -280,10 +306,146 @@ def superseded(dest, stem, keep_names):
                 (zips if f.lower().endswith(".zip") else out).append(os.path.join(dest, f))
         elif sheet.match(f):
             out.append(os.path.join(dest, f))
-    return out, zips
+    other = {z: foreign_pins(z, ws) for z in zips}
+    other = {z: pins for z, pins in other.items() if pins}
+    stems = {delivery_stem(os.path.basename(z)) for z in other}
+    # with another walk's report in the folder, an unversioned review sheet may be that walk's
+    out = [p for p in out if delivery_stem(os.path.basename(p)) not in stems
+           and not (other and sheet.match(os.path.basename(p)))]
+    return out, [z for z in zips if z not in other], other
 
 
-SUPERSEDED = PREV + "SUPERSEDED.txt"
+def member(zf, name):
+    try:
+        return zf.read(name)
+    except (KeyError, zipfile.BadZipFile, OSError):
+        return None
+
+
+def foreign_pins(zip_path, ws):
+    """Pins an earlier package reports that this workspace knows nothing about.
+
+    Any at all means the new package does not replace it: it is another walk's, or
+    it holds written items the new one has in no form. Pins
+    are compared by number and creation date, because a notes report numbers
+    every walk from 1. A package too old or too broken to say gives none.
+    """
+    def day(m):
+        return str(m.get("created_at") or "")[:10]
+
+    def read(rel, default):
+        try:
+            with open(os.path.join(ws, "_pipeline", rel), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return default
+
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            master = json.loads(member(zf, "_pipeline/build/master_report_items.json") or b"[]")
+        theirs = {int(m["plangrid_ref"].lstrip("#")): day(m) for m in master if m["plangrid_ref"].lstrip("#").isdigit()}
+        drafted = read("data/drafted_items.json", [])
+        drafted = drafted.get("items", []) if isinstance(drafted, dict) else drafted
+        ours = {int(i["number"]): day(i) for i in read("data/items.json", [])}
+        # a pin a narrower scope left out of items.json keeps its draft
+        drafts = {int(d["number"]) for d in drafted} - set(ours)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile):
+        return []
+    return sorted(n for n, d in theirs.items()
+                  if n not in drafts and (n not in ours or (d and ours[n] and not same_day(d, ours[n]))))
+
+
+def same_day(a, b):
+    """Within a day: the PDF route and the connector can disagree by a time zone."""
+    from datetime import date
+    try:
+        return abs((date.fromisoformat(a) - date.fromisoformat(b)).days) <= 1
+    except ValueError:
+        return a == b
+
+
+def delivery_stem(name):
+    """X-DRAFT-v0.2-2-Cover.docx -> x-draft-v0.2-2, the name one delivery's files share."""
+    return re.sub(r"(?:-Cover|-Review|-convenience.*)?\.\w+$", "", name, flags=re.I).lower()
+
+
+def report_text(data):
+    """What a person can have changed in a body .docx: its words from the first item on
+    (Word rewrites the contents list above it by itself), its pictures and comments."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        xml = z.read("word/document.xml").decode("utf-8", "replace")
+        comments = member(z, "word/comments.xml") or b""
+    at = xml.find('w:val="Heading1"')
+    xml = xml[max(at, 0):]
+    words = re.sub(r"\s+", "", html.unescape("".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", xml))))
+    return words, xml.count("r:embed="), comments.count(b"<w:comment ")
+
+
+def edited_since(path, zips):
+    """True when the body or review sheet at `path` differs from the copy its own package holds."""
+    name = os.path.basename(path)
+    if name.lower().endswith(".xlsx"):
+        try:
+            from review_sheet import has_edits
+            return has_edits(path)
+        except (Exception, SystemExit):
+            return False
+    if name.lower().endswith("-cover.docx") or not name.lower().endswith(".docx"):
+        return False
+    inner = re.sub(r"(-DRAFT-v\d+\.\d+)-\d+(?=\.docx$)", r"\1", name, flags=re.I)
+    for z in sorted(zips, key=lambda z: delivery_stem(os.path.basename(z)) != delivery_stem(name)):
+        try:
+            with zipfile.ZipFile(z) as zf:
+                was = member(zf, "_pipeline/build/" + inner)
+            if was is not None:
+                with open(path, "rb") as f:
+                    return report_text(f.read()) != report_text(was)
+        except (OSError, KeyError, zipfile.BadZipFile):
+            continue
+    return False
+
+
+def carried(ws, old, zips, again, overwritten):
+    """[(name, bytes)] for previous-versions/: what only a package about to be retired
+    (`zips`) or overwritten (`again`) still holds, plus what this workspace was restored
+    with. `old` are the folder's own files, written under their own names, never repeated."""
+    import zlib
+    sums = {os.path.basename(p): crc_of(p) for p in old}
+    out = []
+
+    def add(name, data, unless_held=False):
+        crc = zlib.crc32(data) & 0xFFFFFFFF
+        stem, ext = os.path.splitext(name)
+        n = 2
+        if unless_held and (name in sums or crc in sums.values()):
+            return                                       # the folder's own copy goes along already
+        while name in sums:
+            if sums[name] == crc:
+                return
+            name, n = f"{stem} ({n}){ext}", n + 1        # same name, other content: keep both
+        sums[name] = crc
+        out.append((name, data))
+
+    for path in overwritten:
+        with open(path, "rb") as f:
+            add(os.path.basename(path), f.read())
+    for z in zips + again:
+        try:
+            with zipfile.ZipFile(z) as zf:
+                for info in zf.infolist():
+                    f = info.filename
+                    if f.startswith(PREV) and not f.endswith("/") and f != SUPERSEDED:
+                        add(f[len(PREV):], zf.read(info))
+                    elif z not in again and re.fullmatch(r"_pipeline/build/[^/]+-DRAFT-v[^/]+\.docx", f, re.I):
+                        add(f.rsplit("/", 1)[1], zf.read(info), unless_held=True)
+        except (OSError, zipfile.BadZipFile):
+            print(f"WARNING     : {os.path.basename(z)} cannot be read; nothing could be carried over from it")
+    mine = os.path.join(ws, PREV)
+    for f in sorted(os.listdir(mine)) if os.path.isdir(mine) else []:
+        if f != os.path.basename(SUPERSEDED) and os.path.isfile(os.path.join(mine, f)):
+            with open(os.path.join(mine, f), "rb") as fh:
+                add(f, fh.read())
+    return out
 
 
 def superseded_names(zf):
@@ -303,30 +465,45 @@ def crc_of(path):
     return crc & 0xFFFFFFFF
 
 
+def only_holder(old_zip, held):
+    """True when old_zip has an earlier version whose content is not among `held` (CRCs).
+    A package made by 0.9.18 or before lists the one it replaced without taking those over."""
+    try:
+        with zipfile.ZipFile(old_zip) as zf:
+            return any(i.filename.startswith(PREV) and not i.filename.endswith("/") and i.filename != SUPERSEDED
+                       and i.CRC not in held for i in zf.infolist())
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
 def prune(dest, zip_path=None):
     """Remove files from dest that sit, byte for byte, in a package's previous-versions/.
 
-    Nothing is removed unless the package holds an identical copy (size and CRC).
+    Nothing is removed unless the package holds an identical copy (size and CRC); an
+    earlier package goes only when the newer one also holds the earlier versions in it.
     Returns (removed, blocked) lists of file names.
     """
     if zip_path is None:
-        # the package with the highest version; a same-version re-delivery (-2) wins by mtime
-        best = None
+        # each report's package with the highest version; a same-version re-delivery (-2) wins by mtime
+        best = {}
         for f in os.listdir(dest):
-            m = re.search(r"-DRAFT-v(\d+)\.(\d+)(?:-\d+)?\.zip$", f, re.I)
+            m = re.search(r"^(.*)-DRAFT-v(\d+)\.(\d+)(?:-\d+)?\.zip$", f, re.I)
             if m:
                 p = os.path.join(dest, f)
-                key = (int(m.group(1)), int(m.group(2)), os.path.getmtime(p))
-                if best is None or key > best[0]:
-                    best = (key, p)
-        zip_path = best[1] if best else None
-    if not zip_path:
-        return [], []
+                key = (int(m.group(2)), int(m.group(3)), os.path.getmtime(p))
+                if m.group(1) not in best or key > best[m.group(1)][0]:
+                    best[m.group(1)] = (key, p)
+        done = [prune(dest, p) for _, p in best.values()]
+        return [n for r, _ in done for n in r], [n for _, b in done for n in b]
     removed, blocked = [], []
     with zipfile.ZipFile(zip_path) as zf:
+        held = {i.CRC for i in zf.infolist()}
         for name in superseded_names(zf):
             p = os.path.join(dest, name)
             if "/" in name or os.path.abspath(p) == os.path.abspath(zip_path) or not os.path.isfile(p):
+                continue
+            if only_holder(p, held):
+                print(f"kept        : {name} (it holds earlier versions that {os.path.basename(zip_path)} does not)")
                 continue
             try:
                 os.remove(p)
@@ -475,12 +652,18 @@ def main():
     cover = re.sub(r"\.docx$", "-Cover.docx", docx, flags=re.I)
     cover = cover if os.path.isfile(cover) else None
 
-    files, skipped = collect(ws, [docx, cover, xlsx])
+    pdf = None
+    if args.pdf:
+        build = os.path.join(ws, "_pipeline", "build")
+        mine = os.path.splitext(os.path.basename(docx))[0].lower()
+        pdf = newest([os.path.join(build, f) for f in os.listdir(build)
+                      if f.lower().endswith(".pdf") and f.lower().startswith(mine)]) if os.path.isdir(build) else None
+    files, skipped = collect(ws, [docx, cover, xlsx, pdf])
     total = sum(os.path.getsize(f) for f in files)
 
     # One suffix for the whole delivery, so the zip and the .docx always share a
     # name and never collide with an earlier delivery.
-    exts = [".zip", ".docx"] + ([".xlsx"] if xlsx and args.review_sheet else [])
+    exts = [".zip", ".docx"] + (["-Cover.docx"] if cover else []) + ([".xlsx"] if xlsx and args.review_sheet else [])
     suffix = "" if args.replace else free_suffix(dest, stem, exts)
     zip_path = os.path.join(dest, f"{stem}{suffix}.zip")
     beside = [(docx, f"{stem}{suffix}.docx")]
@@ -495,16 +678,13 @@ def main():
         if not args.replace and os.path.exists(os.path.join(dest, xname)):
             xname = f"{stem}{suffix}-Review.xlsx"
         beside.append((xlsx, xname))
-    pdf = None
     if args.pdf:
-        build = os.path.join(ws, "_pipeline", "build")
-        pdf = newest([os.path.join(build, f) for f in os.listdir(build)
-                      if f.lower().endswith(".pdf")]) if os.path.isdir(build) else None
         if pdf:
             pstem = os.path.splitext(os.path.basename(pdf))[0]
             beside.append((pdf, f"{pstem}{suffix}.pdf"))
         else:
-            print("WARNING: --pdf given but no .pdf in _pipeline/build/; run scripts/export_pdf.py first")
+            print(f"WARNING: --pdf given but _pipeline/build/ holds no PDF of {os.path.basename(docx)}; "
+                  "run scripts/export_pdf.py on it first")
 
     print(f"workspace   : {ws}")
     print(f"destination : {dest}")
@@ -532,7 +712,7 @@ def main():
             shown = ", ".join(paths[:4]) + (f", +{len(paths) - 4} more" if len(paths) > 4 else "")
             print(f"not packaged: {len(paths)} ({reason}): {shown}")
     if suffix:
-        print(f"note        : an earlier delivery exists; this one carries the '{suffix}' suffix. Nothing was removed.")
+        print(f"note        : an earlier delivery exists; this one carries the '{suffix}' suffix. Nothing is overwritten.")
     if args.replace:
         existing = [n for _, n in beside if os.path.exists(os.path.join(dest, n))]
         if os.path.exists(zip_path):
@@ -544,10 +724,29 @@ def main():
     # current version and the inputs only. They are removed only once the new zip
     # is verified to hold an identical copy of each.
     keep_names = {n for _, n in beside} | {os.path.basename(zip_path), "client-profile.json"}
-    old, old_zips = ([], []) if args.keep_previous else superseded(dest, stem, keep_names)
+    old, old_zips, other = ([], [], {}) if args.keep_previous else superseded(dest, stem, keep_names, ws)
+    for z, pins in other.items():
+        print(f"kept        : {os.path.basename(z)} and its report files stay in the folder: it is another walk's report "
+              f"({len(pins)} of its pins are nowhere in this one: {', '.join('#' + str(n) for n in pins[:6])}"
+              + (", ..." if len(pins) > 6 else "") + ")")
+    # --replace overwrites this version's own package and body: what only they hold is carried too
+    again = [zip_path] if args.replace and os.path.isfile(zip_path) else []
+    body_now = os.path.join(dest, beside[0][1])
+    edited = [p for p in old if edited_since(p, old_zips)]
+    lost = [body_now] if again and os.path.isfile(body_now) and edited_since(body_now, again) else []
+    back = carried(ws, old, old_zips, again, lost)
     if old:
         print(f"earlier     : {len(old)} file(s) of earlier versions go inside the new package under {PREV}: "
               + ", ".join(os.path.basename(p) for p in old))
+    if back:
+        print(f"carried over: {len(back)} file(s) of versions before those go along, under {PREV}: "
+              + ", ".join(n for n, _ in back))
+    for p in edited + lost:
+        n = os.path.basename(p)
+        how = ("scripts/review_sheet.py import build <that file>" if n.lower().endswith(".xlsx")
+               else "scripts/read_comments.py and scripts/import_reviewed_docx.py (reference/revising.md)")
+        print(f"WARNING     : {n} was edited after it was delivered, and those edits are NOT in this version. "
+              f"The edited file is kept inside the new package as {PREV}{n}. Tell the user, and bring the edits in with {how}.")
     if old_zips:
         print(f"superseded  : {len(old_zips)} earlier package(s), replaced by this one and never packed into it: "
               + ", ".join(os.path.basename(p) for p in old_zips))
@@ -560,7 +759,7 @@ def main():
     staging = os.path.join(ws, "_pipeline", "build", "_scratch")
     os.makedirs(staging, exist_ok=True)
     staged = os.path.join(staging, os.path.basename(zip_path))
-    expected = len(files) + len(old) + (1 if old_zips else 0)
+    expected = len(files) + len(old) + len(back) + (1 if old_zips else 0)
 
     def method(path):
         return zipfile.ZIP_STORED if path.lower().endswith(STORED_SUFFIXES) else zipfile.ZIP_DEFLATED
@@ -570,6 +769,8 @@ def main():
             zf.write(f, os.path.relpath(f, ws), compress_type=method(f))
         for p in old:
             zf.write(p, PREV + os.path.basename(p), compress_type=method(p))
+        for name, data in back:
+            zf.writestr(PREV + name, data, compress_type=method(name))
         if old_zips:
             zf.writestr(SUPERSEDED, "\n".join(os.path.basename(p) for p in old_zips) + "\n")
     with zipfile.ZipFile(staged) as zf:

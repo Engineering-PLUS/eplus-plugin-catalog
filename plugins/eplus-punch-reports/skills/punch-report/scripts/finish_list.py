@@ -22,6 +22,7 @@ update_report.py command, so supplying a missing piece is a surgical re-render,
 not a rebuild.
 """
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -58,7 +59,13 @@ def missing(v):
 
 
 def refs(nums):
-    return ", ".join(f"#{n}" for n in nums)
+    return ", ".join(f"#{n}" if str(n).isdigit() else str(n) for n in nums)
+
+
+def refnum(m):
+    """12 for "#12"; a row the reviewer added in the sheet keeps its own ref (R1)."""
+    r = str(m.get("plangrid_ref") or "").lstrip("#")
+    return int(r) if r.isdigit() else r
 
 
 def replace_block(text, block):
@@ -70,6 +77,11 @@ def replace_block(text, block):
     head, tail = (lines[0], lines[1] if len(lines) > 1 else "")
     # right under the H1, so the reviewer sees it first
     return f"{head}\n\n{START}\n{block}\n{END}\n{tail}"
+
+
+def imported(path, data):
+    with open(path, "rb") as f:
+        return hashlib.md5(f.read()).hexdigest() in load(os.path.join(data, "review_sheet.json"), {}).get("imported", [])
 
 
 def main():
@@ -128,7 +140,7 @@ def main():
     # --- pin clips --------------------------------------------------------------
     counts = run.get("counts") or {}
     task_report = (run.get("inputs") or {}).get("task_report")
-    in_report = {int(str(m.get("plangrid_ref", "#0")).lstrip("#") or 0) for m in master}
+    in_report = {refnum(m) for m in master}
     clip_missing = [n for n in counts.get("clip_missing", []) if n in in_report]
     tr_route = (run.get("inputs") or {}).get("task_report_route_detail") or {}
     if cfg.get("sheet_clips") is False:
@@ -158,11 +170,11 @@ def main():
         else:
             add(review, "Pins deleted in PlanGrid", f"{refs(deleted)} left out (the default), so the report's "
                 "numbering skips them; keep them, bannered, to match PlanGrid", "--deleted-pins keep")
-    near = [n for n, _ in triage.get("near_miss", [])]
+    near = [n for n, _ in triage.get("near_miss", []) if n in in_report]
     if near:
         add(review, "Near-miss record-only notes", f"{refs(near)} look like record-only notes but did not match a "
             "drop phrase exactly, so they are in the report", f"--drop {','.join(str(n) for n in near)}")
-    dups = triage.get("possible_duplicates") or []
+    dups = [(a, b) for a, b in triage.get("possible_duplicates") or [] if a in in_report and b in in_report]
     if dups:
         add(review, "Possible duplicates", "; ".join(f"#{a} and #{b} share a photo" for a, b in dups)
             + ". Merge or drop one if they are the same condition", f"--drop <N>")
@@ -173,7 +185,7 @@ def main():
 
     # --- items to review ------------------------------------------------------------
     def nums(pred):
-        return [int(m["plangrid_ref"].lstrip("#")) for m in master if pred(m)]
+        return [refnum(m) for m in master if pred(m)]
     protected = ("user_reviewed", "reviewer_final")
     low = nums(lambda m: str(m.get("confidence") or "").lower() == "low" and m.get("origin") not in protected)
     undet = nums(lambda m: str(m.get("origin") or "") == "undetermined")
@@ -191,6 +203,34 @@ def main():
     if nophoto:
         add(review, "Items without photos", f"{refs(nophoto)} carry an empty photo grid to paste into in Word; "
             "or remove the grid", "--item <N> --photo-mode none")
+
+    gone = nums(lambda m: any(not os.path.isfile(os.path.join(build, "thumbs_uniform", os.path.basename(p)))
+                              for p in m.get("photo_paths") or []))
+    if gone:
+        add(blocking, "Photos that could not be placed", f"{refs(gone)} read '[image unavailable]' where a photo belongs; "
+            "get the photo back (the data pass fetches and sizes it) or paste it in Word")
+    # found by the data pass, and until 0.9.19 only printed there
+    unread = [(i["number"], p) for i in items for p in i.get("photos_unreadable") or [] if i["number"] in in_report]
+    if unread:
+        add(blocking, "Photos that could not be read", "; ".join(f"#{n} {p}" for n, p in unread)
+            + ": left out of the report (an iPhone .heic, or a damaged file). Save them as JPG and paste them in Word, "
+            "or upload the JPGs")
+    lost = sorted({n for n, _ in triage.get("missing_photos") or [] if n in in_report})
+    if lost:
+        add(blocking, "Photos missing from the pull", f"{refs(lost)} list photos whose files never arrived; "
+            "run the photo download again or paste them in Word")
+    absent = triage.get("not_in_pull") or []
+    if absent:
+        add(blocking, "Pins you asked for that are not here", f"{refs(absent)} are in the scope but not in what PlanGrid "
+            "returned; check the numbers, or the pull was too narrow")
+    shared = [e["number"] if isinstance(e, dict) else e for e in triage.get("shared_numbers") or []]
+    if shared:
+        add(review, "Two PlanGrid tasks with one number", f"{refs(shared)}: both are in the report, each with its own "
+            "text; renumber one in PlanGrid")
+    for f in sorted(os.listdir(build)) if os.path.isdir(build) else []:
+        if "-Review-edited-" in f and f.endswith(".xlsx") and not imported(os.path.join(build, f), data):
+            add(review, "An edited review sheet was never imported", f"build/{f} holds edits that are not in the report; "
+                f"python3 scripts/review_sheet.py import build build/{f} brings them in")
 
     # --- verification and delivery -------------------------------------------------
     if run and not (run.get("output") or {}).get("verified"):
@@ -220,7 +260,7 @@ def main():
     if not blocking and not review:
         lines += ["Nothing outstanding: every cover fact is supplied, clips are in, and the draft verified.", ""]
     lines.append("Each command re-renders only what changed, verifies, and (with `--deliver`) delivers "
-                 "the next version beside the earlier one.")
+                 "the next version; the earlier one moves into the new package.")
     block = "\n".join(lines)
 
     os.makedirs(build, exist_ok=True)

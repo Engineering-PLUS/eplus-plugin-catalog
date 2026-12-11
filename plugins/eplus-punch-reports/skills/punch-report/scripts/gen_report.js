@@ -183,6 +183,20 @@ function run(text, opts = {}) {
   return new TextRun({ text, font: FONT, ...opts });
 }
 
+// A line break a person typed (Alt+Enter in the review sheet) stays a line break.
+const runLines = (text, opts = {}) => String(text || '').split('\n')
+  .map((line, i) => run(line, i ? { ...opts, break: 1 } : opts));
+
+// Pixel size of a JPEG, from its first SOF segment; null when it cannot be read.
+function jpegSize(buf) {
+  for (let i = 2; i + 9 < buf.length && buf[i] === 0xFF;) {
+    const m = buf[i + 1];
+    if (m >= 0xC0 && m <= 0xCF && ![0xC4, 0xC8, 0xCC].includes(m)) return [buf.readUInt16BE(i + 7), buf.readUInt16BE(i + 5)];
+    i += 2 + buf.readUInt16BE(i + 2);
+  }
+  return null;
+}
+
 function noBorders() {
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
   return { top: none, bottom: none, left: none, right: none };
@@ -197,7 +211,7 @@ function estimateTextHeightDXA(text, sizeHalfPt, widthDXA) {
   if (!text) return 0;
   const pt = sizeHalfPt / 2;
   const charsPerLine = Math.max(15, Math.floor((widthDXA / 20) / (0.5 * pt)));
-  const lines = Math.max(1, Math.ceil(String(text).length / charsPerLine));
+  const lines = String(text).split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / charsPerLine)), 0);
   return lines * Math.round(pt * 23);
 }
 
@@ -206,6 +220,10 @@ function sheetClipPathFor(item) {
   const pg = item.plangrid_ref.replace('#', '');
   return path.join(BUILD, 'sheet_clips_jpg', `item_${pg}.jpg`);
 }
+
+// Pixel size of the item's pin clip, or undefined when this run cut none for it. A clip
+// file with no dims entry is left over from an earlier extraction that still found the pin.
+const clipSize = (item) => clipDims[path.basename(sheetClipPathFor(item))] || clipDims[item.plangrid_ref.replace('#', '')];
 
 function metaRowsData(item) {
   // PlanGrid ref is NOT rendered here. It is internal traceability only.
@@ -219,8 +237,12 @@ function metaRowsData(item) {
   // With no clips there is no drawing either: the first row is the location
   // (a notes report's own words), unless the item does carry a sheet.
   if (item.blank) return [[NO_CLIPS ? 'Location' : 'Drawing Sheet', ''], ['Date Recorded', '']];
-  const shots = (item.photo_titles || []).map(fmtTimestamp).filter(Boolean).sort();
-  const recorded = item.date_recorded || (shots.length ? shots[0].split(' ')[0] : 'N/A');
+  // Only a real timestamp counts: a photo called IMG_0042 used to print its name as the date.
+  // A notes report with one walk date uses that date for the items that carry none.
+  const shots = (item.photo_titles || []).filter((t) => /^\d{8}_\d{6}/.test(t || '')).sort().map(fmtTimestamp);
+  const walk = NO_CLIPS && /^\d{4}-\d{2}-\d{2}$/.test(String(CFG.inspection_date || ''))
+    ? String(CFG.inspection_date).replace(/^(\d+)-(\d+)-(\d+)$/, '$2/$3/$1') : '';
+  const recorded = item.date_recorded || (shots.length ? shots[0].split(' ')[0] : '') || walk || 'N/A';
   const first = NO_CLIPS && !item.sheet_name
     ? ['Location', item.location || '']
     : ['Drawing Sheet', item.sheet_display || 'N/A'];
@@ -234,9 +256,8 @@ function metaTable(item) {
   let clipCellChildren;
   if (NO_CLIPS) {
     clipCellChildren = null;
-  } else if (fs.existsSync(clipPath)) {
-    const clipBase = path.basename(clipPath);
-    const [cw, ch] = clipDims[clipBase] || [800, 800];
+  } else if (clipSize(item) && fs.existsSync(clipPath)) {
+    const [cw, ch] = clipSize(item);
     const clipH = Math.round(CLIP_IMG_W * (ch / cw));
     clipCellChildren = [
       new Paragraph({
@@ -305,20 +326,27 @@ function photoCaption(item, idx) {
   return `Photo ${idx + 1}${stamp ? '  |  ' + stamp : ''}`;
 }
 
+const missingPhotos = [];                             // named at the end and on the finish list
 function photoCell(item, idx) {
   const base = path.basename(item.photo_paths[idx]);
   const file = path.join(PHOTO_DIR, base);
   const children = [];
   try {
+    // Fitted into the 3:4 slot, never stretched to it: a 933x700 landscape canvas
+    // used to be squeezed to about half its width.
+    const data = fs.readFileSync(file);
+    const [pw, ph] = jpegSize(data) || [700, 933];
+    const k = Math.min(PHOTO_W_DXA / pw, PHOTO_H_DXA / ph);
     children.push(new Paragraph({
       alignment: AlignmentType.CENTER,
       children: [imageRun({
         type: 'jpg',
-        data: fs.readFileSync(file),
-        transformation: { width: dxaToPx(PHOTO_W_DXA), height: dxaToPx(PHOTO_H_DXA) },
+        data,
+        transformation: { width: dxaToPx(Math.round(pw * k)), height: dxaToPx(Math.round(ph * k)) },
       })],
     }));
   } catch (e) {
+    missingPhotos.push(`${item.plangrid_ref} ${base}`);
     children.push(new Paragraph({ children: [run('[image unavailable]', { italics: true, size: 16 })] }));
   }
   children.push(new Paragraph({
@@ -389,8 +417,7 @@ function estimateOverheadDXA(item, opts = {}) {
 
   const textRows = metaRowsData(item)
     .reduce((s, [, v]) => s + estimateTextHeightDXA(String(v), 19, META_VALUE_W) + 100, 0);
-  const clipBase = path.basename(sheetClipPathFor(item));
-  const [cw, ch] = clipDims[clipBase] || [800, 800];
+  const [cw, ch] = clipSize(item) || [800, 800];
   const clipH = NO_CLIPS ? 0 : Math.round(CLIP_IMG_W * (ch / cw)) + 280;
   h += Math.max(textRows, clipH) + 100;
 
@@ -421,7 +448,7 @@ function bodyPara(text) {
   return new Paragraph({
     keepNext: true, keepLines: true,
     spacing: { after: 100 },
-    children: [run(text, { size: 20, color: DARKGREY })],
+    children: runLines(text, { size: 20, color: DARKGREY }),
   });
 }
 
@@ -454,7 +481,7 @@ function editorNoteBlock(lines) {
             spacing: { after: 30 },
             children: [
               run(`${label}: `, { bold: true, size: 18, color: ALERT_RED }),
-              run(text, { size: 18, color: ALERT_RED }),
+              ...runLines(text, { size: 18, color: ALERT_RED }),
             ],
           })),
         ],
@@ -573,7 +600,9 @@ function itemSection(item, opts = {}) {
     // An item with no photos still gets one empty row. Pins logged without a
     // photo are the ones most likely to have one added by hand later, so the slot
     // has to be there to paste into.
-    children.push(n === 0 ? emptyPhotoRow() : photoTable(item, 0, firstCount));
+    // No room for a single row: no table at all, rather than one without rows.
+    if (n === 0) children.push(emptyPhotoRow());
+    else if (firstCount > 0) children.push(photoTable(item, 0, firstCount));
   }
 
   let idx = firstCount;
@@ -680,7 +709,7 @@ function visitBreaks() {
       title: b.title || `Site Visit ${i + 1}`,
     }));
   } else if (CFG.visit_sections === 'by_date') {
-    let last = null, n = 0;
+    let last, n = 0;                        // undefined, so a first pin with no date opens a section too
     for (const m of master) {
       const d = m.date_recorded || null;
       if (d !== last) {
@@ -947,4 +976,10 @@ Packer.toBuffer(doc).then(async (buf) => {
   console.log(`items=${master.length} precedent=${withPrecedent} editor_notes=${editorNoted} undetermined=${undetermined} photos=${totalPhotos}`
     + ` visit_sections=${VISIT_BREAKS.length} deleted_marked=${deleted}`
     + (undated ? ` DATE_RECORDED_MISSING=${undated}` : ''));
+  if (missingPhotos.length) {
+    console.log(`WARNING: ${missingPhotos.length} photo(s) missing from thumbs_uniform/, '[image unavailable]' in their place: ${missingPhotos.join(', ')}`);
+  }
+}).catch((e) => {
+  console.error(`ERROR: could not write ${OUT}: ${e.message}`);
+  process.exit(1);
 });

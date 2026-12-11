@@ -72,6 +72,9 @@ def fill_placeholders(text, facts):
     placeholders (scope decision, limitations, lessons) are left for a person.
     Field result 2026-09-14: a delivered package still read "CTX2 v0.1" on the
     issues list and "<Project>" in the README after a v0.3 render.
+
+    The version, the report's file name and the counts change with every
+    revision, so those are rewritten on every run, not only the first time.
     """
     out = text
     if facts.get("project"):
@@ -79,9 +82,12 @@ def fill_placeholders(text, facts):
     if facts.get("building"):
         out = out.replace("<Building / area>", facts["building"])
     if facts.get("version"):
-        out = re.sub(r"^(#.*?\bv)0\.1\b", lambda m: m.group(1) + facts["version"], out, flags=re.M)
+        out = re.sub(r"\A(# (?:Open questions for the reviewer|Process log|Lessons learned), .*\bv)\d+(?:\.\d+)+(?=\s*$)",
+                     lambda m: m.group(1) + facts["version"], out, flags=re.M)
     if facts.get("output"):
         out = out.replace("<report>-DRAFT-v0.1.docx", facts["output"])
+        out = re.sub(r"^(\| `)[^`]+-DRAFT-v[\d.]+\.docx(?=` \| \*\*The draft)", lambda m: m.group(1) + facts["output"], out, flags=re.M)
+        out = re.sub(r"^\S+-DRAFT-v[\d.]+\.docx(?= +the draft$)", lambda m: facts["output"], out, flags=re.M)
     if facts.get("review"):
         out = out.replace("<report>-Review.xlsx", facts["review"])
     if facts.get("task_report"):
@@ -89,10 +95,21 @@ def fill_placeholders(text, facts):
     if facts.get("pull"):
         out = out.replace("<pull folder>/", facts["pull"].rstrip("/") + "/")
     if facts.get("dates"):
-        out = out.replace("<date>", facts["dates"])
+        # "### Round 1, <date>" is the day a review came back, not the walk
+        out = re.sub(r"^(?!### Round ).*<date>.*$", lambda m: m.group(0).replace("<date>", facts["dates"]), out, flags=re.M)
     if facts.get("counts"):
         out = out.replace("<N> items, <N> pages, <N> photos", facts["counts"])
+        out = re.sub(r"(?<=\*\*The draft\.\*\* )\d+ items, \d+ photos", facts["counts"], out)
     return out
+
+
+def scope_rules(triage):
+    """The scope rules of the last data pass, from what consolidate.py wrote in triage.json,
+    under the names run_pipeline.sh takes them by."""
+    r = triage.get("rules") or {}
+    out = {"SCOPE": r.get("only"), "TITLE": r.get("title"), "CREATED_AFTER": r.get("created_after"),
+           "DROP_PHRASES": "; ".join(r.get("drop_phrases") or [])}
+    return {k: v for k, v in out.items() if v}
 
 
 def task_report_route(task_report, rec):
@@ -153,7 +170,11 @@ def main():
     with_editor_note = [m.get("plangrid_ref") for m in master if m.get("editor_note")]
     scope = {k: os.environ.get(k) for k in ("SCOPE", "TITLE", "CREATED_AFTER", "DROP_PHRASES", "KEEP_DELETED")
              if os.environ.get(k)}
-    if not scope and prev.get("scope_rules"):
+    if triage.get("rules"):
+        # what the last data pass really filtered on; a re-render has no scope variables,
+        # and a re-run without any is a report on the whole pull
+        scope = dict(scope_rules(triage), **({"KEEP_DELETED": scope["KEEP_DELETED"]} if "KEEP_DELETED" in scope else {}))
+    elif not scope and prev.get("scope_rules"):
         scope = prev["scope_rules"]
     output = os.path.join(build, cfg.get("output_filename", "")) if cfg.get("output_filename") else None
     docx = [f for f in glob.glob(os.path.join(build, "*.docx"))
@@ -161,6 +182,8 @@ def main():
     newest = max(docx, key=os.path.getmtime) if docx else output
     cover_file = re.sub(r"\.docx$", "-Cover.docx", newest, flags=re.I) if newest else None
     cover_file = os.path.basename(cover_file) if cover_file and os.path.isfile(cover_file) else None
+    # what the report shows, not what the pull holds: deleted and dropped pins stay in items.json
+    shown = (len(master), sum(len(m.get("photo_paths") or []) for m in master)) if master else (len(items), photos)
     verified_ok = "all checks passed" in verify
 
     rec = {
@@ -285,7 +308,7 @@ def main():
         "task_report": os.path.basename(task_report) if task_report else None,
         "pull": os.path.basename(os.path.normpath(pull)) if pull else None,
         "dates": " and ".join(c["pin_dates"]) if c["pin_dates"] else None,
-        "counts": f"{c['items']} items, {c['photos']} photos" if c["items"] else None,
+        "counts": f"{shown[0]} items, {shown[1]} photos" if c["items"] else None,
     }
     for name in ("ISSUES-LIST.md", "LESSONS-LEARNED.md", "PROCESS-LOG.md", "CLAUDE.md",
                  os.path.join("..", "README.md")):
@@ -312,7 +335,7 @@ def main():
     if os.path.isfile(claude):
         with open(claude, encoding="utf-8") as f:
             text = f.read()
-        cur = (f"**Current output:** `{rec['output']['file']}`, {c['items']} items, {c['photos']} photos, "
+        cur = (f"**Current output:** `{rec['output']['file']}`, {shown[0]} items, {shown[1]} photos, "
                f"{c['sheet_clips']} sheet clips (page count is Word's; open the file). "
                f"Draft for internal review, not issued.")
         # The line and any wrapped continuation up to the next blank line, so a

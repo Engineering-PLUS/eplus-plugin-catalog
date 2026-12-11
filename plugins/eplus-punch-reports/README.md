@@ -19,7 +19,8 @@ Every decision the old intake round asked about has a default (deleted pins
 left out, issuance date TBD, one flat list with pin dates, every item drafted
 and the inferred ones flagged). Cover facts come only from the client profile,
 PlanGrid (the project name `CLIENT - BUILDING - EP no` gives the client, building
-and EP number; the Task Report header gives the address; `scripts/prefill_config.py`)
+and EP number; its project record, or else the Task Report header, gives the
+address; `scripts/prefill_config.py`)
 and the user's own words, never from memory, and whatever no record states renders
 on the cover as a red `[MISSING: ...]` marker.
 
@@ -157,10 +158,10 @@ _pipeline/
   handoff/HANDOFF.md     entry point for the next run
 ```
 
-Four deliverables come out, not one: the draft body (page 1 left blank for the
-coversheet), the cover as its own Word file when one is generated, the issues
-list, and the handoff. The issues list is where the reviewer's attention gets
-directed. **The cover is EPLUS's own coversheet** (`skills/punch-report/covers/`:
+Three files reach the folder: the draft body (page 1 left blank for the
+coversheet), the cover as its own Word file when one is generated, and the
+package, which holds the issues list, the handoff and the review sheet. The
+issues list is where the reviewer's attention gets directed. **The cover is EPLUS's own coversheet** (`skills/punch-report/covers/`:
 `stack.docx` with the STACK logo, `default.docx` without a client logo), set in
 Arial; `scripts/fill_cover.py` fills only its text fields from
 `report.config.json`, so the artwork and logos are the designer's Word file. The

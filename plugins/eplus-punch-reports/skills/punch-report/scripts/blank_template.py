@@ -18,6 +18,9 @@ render path, from _pipeline/:
     RENDER_ONLY=1 bash scripts/run_pipeline.sh
     python3 scripts/package.py <workspace> "<deliver to>" --template-only
 
+A workspace that already holds a drafted report keeps it: the two data files are
+renamed to *.before-blank-N.json first, and the output says so.
+
 build_master.py keeps blank items blank (no title, no N/A, no voice check), and
 package.py --template-only delivers the body and the cover only.
 """
@@ -25,6 +28,17 @@ import argparse
 import json
 import os
 import sys
+
+
+def has_draft(path):
+    """True when the file holds at least one drafted (not blank) item."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return False
+    rows = doc.get("items", []) if isinstance(doc, dict) else doc
+    return any(not d.get("blank") for d in rows)
 
 
 def main():
@@ -39,6 +53,17 @@ def main():
     items = [{"number": n, "title": "", "photos": [], "sheet_name": "", "sheet_description": "",
               "room": "", "status": "", "created_at": None} for n in range(1, args.pages + 1)]
     drafted = {"items": [{"number": n, "blank": True} for n in range(1, args.pages + 1)]}
+    if has_draft(os.path.join(args.data, "drafted_items.json")):
+        n = 1
+        while any(os.path.exists(os.path.join(args.data, f"{s}.before-blank-{n}.json")) for s in ("items", "drafted_items")):
+            n += 1
+        for s in ("items", "drafted_items"):
+            src = os.path.join(args.data, f"{s}.json")
+            if os.path.isfile(src):
+                os.replace(src, os.path.join(args.data, f"{s}.before-blank-{n}.json"))
+        print(f"KEPT          : this workspace already held a drafted report; its data is now "
+              f"{args.data}/items.before-blank-{n}.json and drafted_items.before-blank-{n}.json. Rename both back "
+              f"(and set \"sheet_clips\" true in build/report.config.json if it had drawings) to return to it.")
     for name, doc in (("items.json", items), ("drafted_items.json", drafted)):
         with open(os.path.join(args.data, name), "w", encoding="utf-8") as f:
             json.dump(doc, f, indent=2)

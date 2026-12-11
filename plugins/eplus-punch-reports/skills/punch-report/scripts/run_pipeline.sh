@@ -92,8 +92,9 @@ if [ -z "${PULL:-}" ] && [ -f ../plangrid_pull/tasks.json ]; then
     PULL=../plangrid_pull
 fi
 if [ -z "${PULL:-}" ]; then
-    PULL=$(find .. -maxdepth 2 -name tasks.json -not -path '*/delta_*' -not -path '*/plangrid_mcp/*' 2>/dev/null \
-           | head -1 | xargs -r dirname)
+    # -printf, not xargs dirname: a pull folder's name may hold spaces or an apostrophe
+    PULL=$(find .. -maxdepth 2 -name tasks.json -not -path '*/delta_*' -not -path '*/plangrid_mcp/*' -printf '%h\n' 2>/dev/null \
+           | head -1)
 fi
 if [ -z "${TASK_REPORT:-}" ]; then
     TASK_REPORT=$(find_task_report)
@@ -175,15 +176,26 @@ if [ ! -f data/drafted_items.json ]; then
     "$PY" scripts/run_record.py --pull "${PULL:-}" --task-report "${TASK_REPORT:-}" || true
     exit 0
 fi
+# The file name is the project's, and prefill_config.py sets it. Rendering under the
+# template's "<PROJECT>-..." name used to pass every check and could be delivered.
+OUT=$("$PY" -c "import json,sys; print(json.load(open(sys.argv[1], encoding='utf-8')).get('output_filename') or '')" "$BUILD/report.config.json")
+case "$OUT" in
+    ""|*"<"*) echo "ERROR: report.config.json has no report file name yet (output_filename is '$OUT')." >&2
+              echo "       Run: $PY scripts/prefill_config.py --project-name \"<project>\" --version <N.N>, then render again." >&2
+              exit 1 ;;
+esac
 # Fails loudly on an em/en dash or a voice-rule violation.
 echo "==> 4/5 build master"
+# An edited review sheet nobody imported is moved aside before anything replaces it.
+"$PY" scripts/review_sheet.py keep "$BUILD"
 "$PY" scripts/build_master.py --items data/items.json \
     --drafted data/drafted_items.json -o "$BUILD/master_report_items.json"
+# The order and the added rows of an imported review sheet (data/review_sheet.json).
+"$PY" scripts/review_sheet.py apply "$BUILD"
 
 # --- 5. render -------------------------------------------------------------
 echo "==> 5/5 render"
 node scripts/gen_report.js "$BUILD"
-OUT=$("$PY" -c "import json;print(json.load(open('$BUILD/report.config.json', encoding='utf-8'))['output_filename'])")
 
 # The docx library emits every bookmark with the same numeric id, which makes
 # Word show "Error! Bookmark not defined." for all but the first TOC entry.
@@ -222,4 +234,4 @@ echo "==> finish list"
 echo
 echo "==> done: $BUILD/$OUT"
 echo "    Open in Word. Page numbers populate on open (Ctrl+A then F9 to force)."
-echo "    Layout spot check (needs soffice): $PY scripts/render_preview.py $BUILD/$OUT --pages 1,4"
+echo "    Layout spot check (needs soffice): $PY scripts/render_preview.py $BUILD/$OUT --pages 3,4   (page 1 is blank, 2 the contents)"

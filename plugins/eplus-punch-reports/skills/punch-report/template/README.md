@@ -7,6 +7,7 @@ Draft punch report for the <date> site walk, plus the pipeline that generates it
 | File | What it is |
 |---|---|
 | `<report>-DRAFT-v0.1.docx` | **The draft.** <N> items, <N> pages, <N> photos. Open in Word; the table of contents updates on open (Ctrl+A then F9 to force). |
+| the same name with `-Cover.docx` | The cover, when the report has one of its own; page 1 of the draft is blank for it. |
 | `<report>-Review.xlsx` | Bulk-edit sheet, in `_pipeline/build/`. Edit the yellow columns, re-import, re-render. |
 
 The report is a **draft for internal review**, not for issuance. Each item carries
@@ -33,16 +34,17 @@ still open.>
 ## Editing
 
 **Small edits:** directly in Word. Item headings use Word's own numbering, so
-deleting an item renumbers the rest. Every item is exactly one page and
-self-contained, so inserting one is copy a page, paste, edit. The table of
+deleting an item renumbers the rest. Every item starts on its own page (extra
+photos run onto "(continued)" pages), so inserting one is copy a page, paste,
+edit. The table of
 contents is a real Word TOC field: *Update Table* (or Ctrl+A then F9) rebuilds
 its titles, page numbers and entry count after any such edit.
 
 **Bulk edits:** use the review spreadsheet rather than hand-editing the .docx.
 
 ```bash
-cd _pipeline
-python3 scripts/review_sheet.py import build ../<report>-Review.xlsx
+cd _pipeline     # after bash scripts/install_deps.sh
+python3 scripts/review_sheet.py import build "<the edited sheet>.xlsx"
 RENDER_ONLY=1 bash scripts/run_pipeline.sh     # re-renders and rewrites build/<report>-Review.xlsx
 ```
 
@@ -50,14 +52,15 @@ RENDER_ONLY=1 bash scripts/run_pipeline.sh     # re-renders and rewrites build/<
 
 ```bash
 cd _pipeline
-bash scripts/run_pipeline.sh
+bash scripts/install_deps.sh
+<the scope rules recorded in _pipeline/CLAUDE.md> bash scripts/run_pipeline.sh
 ```
+
+Without the scope rules the run takes every item in the pull.
 
 ## Folder map
 
 ```
-<report>-DRAFT-v0.1.docx      the draft
-<report>-Review.xlsx          bulk-edit sheet
 <Task Report>.pdf             source for the drawing pin clips
 <pull folder>/                raw PlanGrid pull (base + delta)
 _pipeline/
@@ -68,6 +71,7 @@ _pipeline/
   handoff/               session handoff (how to pick the report up again)
   scripts/               the pipeline
   data/                  items.json (facts) + drafted_items.json (judgment)
-  build/                 everything the renderer reads, plus the rendered .docx
+  build/                 everything the renderer reads, plus the rendered .docx, its
+                         cover and the review sheet (<report>-Review.xlsx)
   review/                contact sheets and rendered pages used for checking
 ```

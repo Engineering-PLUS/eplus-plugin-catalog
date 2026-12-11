@@ -23,12 +23,15 @@ Then, from _pipeline/:
     RENDER_ONLY=1 bash scripts/run_pipeline.sh
 
 It writes data/items.json and data/drafted_items.json (numbered 1..N in the
-file's order), copies each photo into ../notes_photos/ so the package carries
+file's order; running it again after the review keeps the reviewer's wording,
+dropped items, merges, photo modes and notes, matched by the entry's original
+description, so a note can be added later), copies each photo into ../notes_photos/ so the package carries
 it, normalises the photos (scripts/normalize_photos.py), and sets
 "sheet_clips": false in build/report.config.json: the item pages carry
 Location and Date Recorded, with no drawing-sheet clip column.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -39,6 +42,58 @@ import sys
 
 def slug(s):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("_") or "photo"
+
+
+def real_date(day):
+    try:
+        return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and datetime.date.fromisoformat(day))
+    except ValueError:
+        return False
+
+
+def carry_over(drafted, path):
+    """The drafted document with every decision of an earlier one kept. The file on
+    disk may hold reviewed wording, precedent notes, merges and dropped items; an
+    entry is the same item when its field_note (the description as the notes gave
+    it, which no edit touches) is the same, whatever its number is now."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        return {"items": drafted}
+    old = old if isinstance(old, dict) else {"items": old}
+    by_note, renum = {}, {}
+    for o in old.get("items", []):
+        if o.get("field_note"):
+            by_note.setdefault(o["field_note"], []).append(o)
+    out = []
+    for d in drafted:
+        same = by_note.get(d["field_note"])
+        if not same:
+            out.append(d)
+            continue
+        o = same.pop(0)
+        renum[int(o["number"])] = d["number"]
+        new = {k: v for k, v in d.items() if k != "photo_mode"}
+        if o.get("origin") in ("user_reviewed", "reviewer_final"):
+            new = {"number": d["number"], "field_note": d["field_note"]}
+        entry = {**{k: v for k, v in o.items() if k != "photo_mode"}, **new}
+        mode = o.get("photo_mode") if o.get("photo_mode") in ("none", "followup") else d.get("photo_mode")
+        if mode:
+            entry["photo_mode"] = mode
+        out.append(entry)
+    doc = {"items": out}
+    if old.get("omit"):
+        doc["omit"] = [renum[int(n)] for n in old["omit"] if int(n) in renum]
+    if old.get("merges"):
+        doc["merges"] = [dict(m, into=renum[int(m["into"])], **{"from": renum[int(m["from"])]})
+                         for m in old["merges"] if int(m["into"]) in renum and int(m["from"]) in renum]
+    reviewed = [o for rows in by_note.values() for o in rows if o.get("origin") in ("user_reviewed", "reviewer_final")]
+    if renum:
+        print(f"kept         : the earlier draft's decisions for {len(renum)} item(s)")
+    for o in reviewed:
+        print(f"NOT KEPT     : reviewed item #{o['number']} {o.get('title')!r} has no matching note now: {o.get('description')!r}")
+    return doc
 
 
 def main():
@@ -75,8 +130,8 @@ def main():
             photos.append({"uid": uid, "title": os.path.splitext(os.path.basename(name))[0],
                            "path": target, "captured": None, "photographer": None})
         day = str(e.get("date") or "").strip()
-        if day and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-            sys.exit(f"ERROR: item {n} date {day!r} is not YYYY-MM-DD")
+        if day and not real_date(day):
+            sys.exit(f"ERROR: item {n} date {day!r} is not a real date written YYYY-MM-DD")
         items.append({
             "number": n, "uid": f"note-{n}", "title": e["title"].strip(),
             "description": e["description"].strip(), "status": "open",
@@ -101,8 +156,10 @@ def main():
     os.makedirs(data, exist_ok=True)
     with open(os.path.join(data, "items.json"), "w", encoding="utf-8") as f:
         json.dump(items, f, indent=2)
-    with open(os.path.join(data, "drafted_items.json"), "w", encoding="utf-8") as f:
-        json.dump({"items": drafted}, f, indent=2)
+    drafted_path = os.path.join(data, "drafted_items.json")
+    drafted_doc = carry_over(drafted, drafted_path)
+    with open(drafted_path, "w", encoding="utf-8") as f:
+        json.dump(drafted_doc, f, indent=2)
 
     cfg_path = os.path.join(pipe, "build", "report.config.json")
     with open(cfg_path, encoding="utf-8") as f:

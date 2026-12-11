@@ -28,7 +28,8 @@ Changes (any number, in one call):
   --task-report PDF      a Task Report PDF arrived: copy it in, cut the pin clips,
                          re-render (the only step that re-reads a PDF)
   --scope / --title-filter / --created-after / --drop-phrases
-                         a scope change: the data steps re-run, then the render
+                         a scope change: the data steps re-run, then the render. The
+                         rules not named keep their last value; "" clears one
   --version X.Y          force the draft version in the file name
 
 Then it re-renders (build master, render, verify, run record, review sheet,
@@ -87,6 +88,26 @@ def sanitize_fn():
     bm = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bm)
     return bm.sanitize
+
+
+def clean(s):
+    """Text as build_master.py accepts it from a person: dashes replaced, line breaks kept.
+
+    sanitize() alone decides what a dash becomes, so "201–204" stays a range
+    ("201-204"); it is repeated until it settles ("a - - b" needs two passes),
+    because build_master.py refuses approved text it would still change.
+    """
+    global _sanitize
+    _sanitize = _sanitize or sanitize_fn()
+    s = re.sub(r"\s*\n\s*", "\n", str(s or ""))
+    while True:
+        out = _sanitize(s)
+        if out == s:
+            return out
+        s = out
+
+
+_sanitize = None
 
 
 def iso_date(v):
@@ -165,6 +186,7 @@ def main():
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--pipeline", default=".")
     ap.add_argument("--mnt-glob", default="/sessions/*/mnt", help=argparse.SUPPRESS)
+    ap.add_argument("--log", action="append", default=[], help=argparse.SUPPRESS)  # review_sheet.py's own line
     args = ap.parse_args()
 
     t0 = time.time()
@@ -180,7 +202,7 @@ def main():
     drafted = load(drafted_path, None)
     profile = load(profile_path, {})
     sources = dict(cfg.get("fact_sources") or {})
-    changes, data_rerun = [], False
+    changes, data_rerun = list(args.log), False
 
     # --- cover facts ----------------------------------------------------------------
     for kv in args.set:
@@ -234,7 +256,11 @@ def main():
     # --- judgment layer -------------------------------------------------------------------
     item_edits = []
     if args.edits:
-        item_edits += load(args.edits, None) or sys.exit(f"ERROR: {args.edits} is not a JSON list")
+        batch = load(args.edits, None)
+        batch = batch.get("items") if isinstance(batch, dict) else batch     # a drafted_items.json shape
+        if not isinstance(batch, list) or not all(isinstance(e, dict) for e in batch):
+            sys.exit(f"ERROR: {args.edits} is not a JSON list of item edits, [{{\"number\": N, ...}}]")
+        item_edits += batch
     if args.item is not None:
         e = {"number": args.item}
         for f in ("title", "description", "corrective_action", "editor_note", "photo_mode"):
@@ -252,16 +278,23 @@ def main():
     if drafted is not None:
         drafted.setdefault("omit", [])
     if args.drop:
+        known = {i.get("number") for i in load(os.path.join(pipe, "data", "items.json"), [])}
+        out_now = [n for n in nums(args.drop) if n in known or not known]
         for n in nums(args.drop):
-            if n not in drafted["omit"]:
-                drafted["omit"].append(n)
-        changes.append(f"drop {', '.join('#' + str(n) for n in nums(args.drop))}")
+            if n not in out_now:
+                print(f"WARNING      : #{n} is not a PlanGrid number in this report; nothing dropped for it")
+        drafted["omit"] += [n for n in dict.fromkeys(out_now) if n not in drafted["omit"]]
+        if out_now:
+            changes.append(f"drop {', '.join('#' + str(n) for n in out_now)}")
     if args.restore:
-        back = set(nums(args.restore))
+        back = [n for n in sorted(set(nums(args.restore))) if n in drafted["omit"]]
+        for n in sorted(set(nums(args.restore)) - set(back)):
+            print(f"WARNING      : #{n} was not dropped with --drop; nothing to restore "
+                  "(pins deleted in PlanGrid come back with --deleted-pins keep)")
         drafted["omit"] = [n for n in drafted["omit"] if n not in back]
-        changes.append(f"restore {', '.join('#' + str(n) for n in sorted(back))}")
+        if back:
+            changes.append(f"restore {', '.join('#' + str(n) for n in back)}")
     if item_edits:
-        sanitize = sanitize_fn()
         by_num = {int(d["number"]): d for d in drafted["items"]}
         for e in item_edits:
             # "item" is accepted for "number" (field result 2026-09-23: a batch file
@@ -280,12 +313,20 @@ def main():
             touched = []
             for f in ("title", "description", "corrective_action"):
                 if f in e:
-                    clean = sanitize(re.sub(r"\s*[–—]\s*", ", ", e[f]))
-                    if clean != e[f]:
-                        print(f"note         : #{n} {f}: dashes replaced per the house rule")
-                    entry[f] = clean
+                    entry[f] = clean(e[f])
+                    if entry[f] != e[f]:
+                        print(f"note         : #{n} {f}: dashes or spacing changed per the house rule")
                     touched.append(f)
             if touched:
+                # The fields this edit leaves alone become approved text with it, so they
+                # take the form the report already printed; build_master.py refuses
+                # approved text it would still have to clean.
+                if entry.get("origin") not in ("user_reviewed", "reviewer_final"):
+                    for f in ("title", "description", "corrective_action"):
+                        if f not in e and entry.get(f):
+                            entry[f] = clean(entry[f])
+                            if f == "corrective_action":
+                                entry[f] = entry[f][:1].upper() + entry[f][1:]
                 entry["origin"] = "user_reviewed"
                 entry["confidence"] = "reviewer approved"
             # An entry may state its own origin and confidence: wording the model
@@ -305,6 +346,8 @@ def main():
                 entry["photo_mode"] = e["photo_mode"]
                 touched.append("photo_mode")
             changes.append(f"#{n}: {', '.join(touched)}")
+            if n in drafted["omit"]:
+                print(f"WARNING      : #{n} is dropped from the report, so this edit does not show; --restore {n} brings it back")
 
     # --- a Task Report PDF arrived --------------------------------------------------------------
     env = dict(os.environ, PYTHONUTF8="1")
@@ -325,7 +368,22 @@ def main():
         if v is not None:
             env[var] = v
             data_rerun = True
-            changes.append(f"{var}={v}")
+            changes.append(f"{var}={v}" if v else f"{var} cleared")
+    if data_rerun:
+        # The other rules of the last data pass still hold. Each shell call starts
+        # with an empty environment, so without this a new drop phrase quietly
+        # brought back every pin an earlier --title-filter had left out.
+        from run_record import scope_rules
+        rec = load(os.path.join(pipe, "build", "run.json"), {})
+        kept = scope_rules(load(os.path.join(pipe, "data", "triage.json"), {})) or rec.get("scope_rules") or {}
+        for opt, var in (("--scope", "SCOPE"), ("--title-filter", "TITLE"), ("--created-after", "CREATED_AFTER"),
+                         ("--drop-phrases", "DROP_PHRASES")):
+            if kept.get(var) and var not in env:
+                env[var] = kept[var]
+                print(f"scope kept   : {var}={kept[var]}  ({opt} \"\" clears it)")
+        pull = (rec.get("inputs") or {}).get("pull")
+        if pull and "PULL" not in env and os.path.isfile(os.path.join(pipe, pull, "tasks.json")):
+            env["PULL"] = pull
 
     # --- where it goes, and under which version ---------------------------------------------------
     dest = None
@@ -405,6 +463,9 @@ def main():
             sys.exit(f"ERROR: the re-render failed (exit {r.returncode}); full log in build/update_render.log. "
                      "The changes above are saved in the config and drafts, but the report in build/ is from "
                      "before them and nothing was delivered. Fix what the log names and run again.")
+        for ln in log.splitlines():
+            if ln.startswith("WARNING"):
+                print(ln)
         fails = [ln.strip() for ln in log.splitlines() if "[FAIL]" in ln]
         verdict = "all checks passed" if "all checks passed" in log else "see build/verify_output.txt"
         print(f"render       : {cfg['output_filename']}  (verify: {verdict}{'; ' + '; '.join(fails) if fails else ''})")

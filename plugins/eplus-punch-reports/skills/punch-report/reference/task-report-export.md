@@ -20,7 +20,8 @@ notes", "from the photos") is about the wording, not the clips. Field result
 2026-10-06: "only pics and description notes for visit 6" was read as "no
 clips", the export was recorded as skipped, and the user had to stop the run.
 
-**When it does not apply:** a Task Report PDF is already on disk or uploaded;
+**When it does not apply:** a Task Report PDF for this walk is already on disk
+or uploaded (one from an earlier walk does not hold the new pins);
 a revision whose package already carries pin clips; the **No match** path
 (empty template); the user said in so many words not to export the clips.
 
@@ -113,8 +114,11 @@ The button reads **Export (Filtered)** only when the filter took; "Export
 filter url again. If "filtered tasks" is not found after the click, the panel
 did not open (the list was still loading): wait 3 seconds, `find` the button
 again and click it once more (field result 2026-10-06). N can exceed the scope (another walk on the same day); the
-clip extractor takes only the report's items. N below the scope count means
-the window is wrong: export with "Export (All)" instead. A scope with no pin
+clip extractor takes only the report's items. The script's count includes the
+pins PlanGrid deleted, which the task list may not show: take those off before
+comparing (the data pass printed them as "kept, deleted/archived"). N still
+below the scope count means the window is wrong: export with "Export (All)"
+instead. A scope with no pin
 dates (`task_report_filter.py` exits nonzero) also exports all.
 
 **Leave every option in the panel at its default and click by `ref` only.**

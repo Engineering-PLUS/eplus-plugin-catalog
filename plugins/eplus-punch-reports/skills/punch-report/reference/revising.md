@@ -3,7 +3,8 @@
 Covers every round after the first delivery: the user supplies something the
 draft was missing, rewords items, changes a decision, or returns a reviewed
 `.docx`. Assumes a delivered package (`.zip`) exists in the project folder or
-the session outputs folder.
+the session outputs folder. A new walk on the same project is not a revision:
+see `run-order.md`, section 1.
 
 ## Supplying a missing piece or changing a decision: one command
 
@@ -13,7 +14,7 @@ reworded. Each is one `update_report.py` call from `_pipeline/`, several in one
 call when they arrive together. It edits the config or the drafts, re-renders
 (build master, render, verify, run record, review sheet, finish list; seconds
 on a normal report), logs the change in `PROCESS-LOG.md`, and with `--deliver`
-packages the next version beside the earlier one:
+packages the next version (the earlier one moves into the new package):
 
 ```bash
 python3 scripts/update_report.py --set ep_project_no=27625 --set inspector="Leo Manning" \
@@ -44,7 +45,7 @@ The delivered package carries everything the render needs (data, drafts,
 config, photos, clips, paperwork). Three commands bring it back:
 
 ```bash
-S=/sessions/<session>/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-punch-reports/skills/punch-report
+S="$HOME/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-punch-reports/skills/punch-report"
 bash "$S/scripts/init_workspace.sh" <new workspace> --from-package "<project folder>/<package>.zip"
 cd <new workspace>/_pipeline && bash scripts/install_deps.sh
 python3 scripts/update_report.py <changes> --deliver
@@ -59,15 +60,24 @@ update; the first run ran it.
 
 - **The reviewer's Word edits are the senior source.** Rebuilding from scratch
   discards them. To recover approved wording from a reviewed .docx, use
-  `scripts/import_reviewed_docx.py`, **a PROTOTYPE that has not yet been run
-  end to end as one program**; it was assembled from ad hoc code that recovered
-  16 write-ups once. It matches embedded photos to normalised thumbnails by
-  **32×32 greyscale pixel signature** (exact, unlike caption timestamps, which
-  collide the moment two photos share a minute) and emits drafted entries with
-  `"origin": "reviewer_final"`. It also reveals photos the reviewer silently
-  deleted. Check every entry it writes against the reviewed document before
-  rendering from it. Comments come back with `scripts/read_comments.py`; apply
-  each with `update_report.py --item N ...`.
+  `scripts/import_reviewed_docx.py`:
+
+  ```bash
+  python3 scripts/import_reviewed_docx.py "<reviewed>.docx"
+  ```
+
+  It merges the reviewer's title, description and corrective action into
+  `data/drafted_items.json` (a `.bak.json` first); editor notes, merges, dropped
+  pins and every entry it cannot match stay as they are. Items are matched by
+  their photos (**32×32 greyscale pixel signature**, exact, unlike caption
+  timestamps, which collide the moment two photos share a minute), and items
+  without a photo by exact title, then exact description. It names the items it
+  could not match and the photos the reviewer deleted: carry that wording over
+  with `--item N ...`. It is still marked a prototype, so compare every entry it
+  wrote with the reviewed document before you deliver.
+  Comments come back with `scripts/read_comments.py`;
+  apply each with `update_report.py --item N ...`. Deliver once, after the last
+  change.
 - **`origin: reviewer_final` and `origin: user_reviewed` text is untouchable.**
   `build_master.py` refuses to sanitize-rewrite it and fails loudly if it would
   have to; the voice guard does not apply to it. Fix source text explicitly or
@@ -84,8 +94,9 @@ update; the first run ran it.
   render. When it arrives: `update_report.py --task-report <pdf>`.
 - **A scope change is a re-run of the data steps, inside the same command:**
   `update_report.py --scope 11-30` (or `--title-filter`, `--created-after`,
-  `--drop-phrases`). The run record, the CLAUDE.md figures, the review sheet
-  and the finish list follow. Items the new scope brings in have no draft yet;
+  `--drop-phrases`). Rules you do not name stay as they were; an empty value
+  (`--title-filter ""`) clears one. The run record,
+  the CLAUDE.md figures, the review sheet and the finish list follow. Items the new scope brings in have no draft yet;
   the build names them, and those are the only items to draft before running
   the same command again. Hand-edit only `ISSUES-LIST.md` below the generated
   block and the scope paragraph in `PROCESS-LOG.md`. Never start a worker to

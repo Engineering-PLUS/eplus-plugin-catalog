@@ -10,7 +10,9 @@
 # ../plangrid_mcp, beside _pipeline/). The sha check proves the file on disk
 # is the server's file: no model ever types this JSON. Exits nonzero on a
 # failed fetch (404 = packet expired, call the tool again), a sha mismatch,
-# or invalid JSON. Always prints one line per file.
+# or invalid JSON. Always prints one line per file. A failed fetch leaves an
+# earlier good copy of the file in place, and a server that stops answering is
+# given up on after 75 s, before the shell tool kills the command.
 set -u
 dest="../plangrid_mcp"
 args=()
@@ -49,12 +51,18 @@ for spec in "${args[@]}"; do
         *) echo "$name: not a packet url (expected .../files/<job>/<name>.json)"; rc=1; continue ;;
     esac
     out="$dest/$name"
-    code=$(curl -sS -o "$out" -w '%{http_code}' "$url" 2>"$err" || true)
-    if [ "$code" != "200" ]; then
+    if code=$(curl -sS --connect-timeout 15 --max-time 75 -o "$out.part" -w '%{http_code}' "$url" 2>"$err"); then
+        got_all=1
+    else
+        got_all=""
+    fi
+    if [ "$code" != "200" ] || [ -z "$got_all" ]; then
         echo "$name: FETCH FAILED (HTTP ${code:-none}; $(head -c 120 "$err" 2>/dev/null))"
         [ "$code" = "404" ] && echo "   the packet expired or the url is wrong: call the MCP tool again for a fresh one"
-        rm -f "$out"; rc=1; continue
+        [ -f "$out" ] && echo "   the $name fetched earlier is still in place, unchanged"
+        rm -f "$out.part"; rc=1; continue
     fi
+    mv -f "$out.part" "$out"
     if [ -n "$sha" ]; then
         got=$("$PY" -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$out")
         if [ "$got" != "$sha" ]; then
@@ -83,7 +91,7 @@ if isinstance(d, dict) and "tasks" in d:
         notes.append("project metadata ok")
     dups = cov.get("duplicate_numbers")
     if dups:
-        notes.append(f"DUPLICATE TASK NUMBERS: {sorted(dups.keys())}")
+        notes.append(f"DUPLICATE TASK NUMBERS: {sorted(dups)}")
     if cov.get("resync_required"):
         notes.append("resync_required=true")
     extra = f" [{'; '.join(notes)}]" if notes else ""
