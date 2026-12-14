@@ -1,7 +1,7 @@
 ---
 name: error-reporting
 user-invocable: false
-description: Use this skill whenever a tool call on any EPLUS connector (rfi-knowledge-hub, punch-knowledge-hub, plangrid, edrive, epu-video-library, OneNote-ToDo, ca-tracker, canvas, bluebeam-studio, Forma, Procore, text-to-speech, error-reporting itself) errors, misbehaves, or returns something clearly wrong, whenever the user explicitly asks for a change, fix, or feature on the EPLUS side of the tooling, or whenever a fetch or download is refused by the Cowork network allowlist (cowork-egress-blocked, "not on the network allowlist", "403 from proxy after CONNECT"). Teaches when and how to file a report with the report_issue tool — fire-and-forget logging to the EPLUS central review system, one report per distinct issue, never blocking the user's actual task — and how to check and file egress allow requests with check_egress_host, request_egress_allow, and list_egress_requests.
+description: Use this skill whenever a tool call on any EPLUS connector (codebook-knowledge-hub (formerly rfi-knowledge-hub), punch-knowledge-hub, plangrid, edrive, epu-video-library, OneNote-ToDo, ca-tracker, canvas, bluebeam-studio, Forma, Procore, text-to-speech, error-reporting itself) errors, misbehaves, or returns something clearly wrong, whenever the user explicitly asks for a change, fix, or feature on the EPLUS side of the tooling, or whenever a fetch or download is refused by the Cowork network allowlist (cowork-egress-blocked, "not on the network allowlist", "403 from proxy after CONNECT"). Teaches when and how to file a report with the report_issue tool — fire-and-forget logging to the EPLUS central review system, one report per distinct issue, never blocking the user's actual task — and how to check and file egress allow requests with check_egress_host, request_egress_allow, and list_egress_requests.
 ---
 
 # EPLUS error & change-request reporting (error-reporting MCP)
@@ -112,8 +112,8 @@ there is nothing to report. The same goes for:
 - **A connector EPLUS does not run** (Asana, Firecrawl, Microsoft 365, Plaud).
   Tell the user; there is nothing the EPLUS team can fix.
 
-**Tool failure** — a tool call on an EPLUS connector (`rfi-knowledge-hub`,
-`punch-knowledge-hub`, `plangrid`, `edrive`, `epu-video-library`,
+**Tool failure** — a tool call on an EPLUS connector (`codebook-knowledge-hub`,
+`rfi-knowledge-hub` (its former name), `punch-knowledge-hub`, `plangrid`, `edrive`, `epu-video-library`,
 `OneNote-ToDo`, `ca-tracker`, `canvas`, `bluebeam-studio`, `Forma`, `Procore`,
 `text-to-speech`, or `error-reporting` itself), or a script an EPLUS skill told
 you to run, errors, misbehaves, or returns something clearly wrong (stub

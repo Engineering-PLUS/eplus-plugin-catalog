@@ -4,11 +4,18 @@ Read this when the user wants to see, map, visualize or explore how a topic
 connects across projects and documents, or refers to something they clicked
 in a map.
 
-`show_rfi_graph(query, project_id=None)` opens an interactive map of the
-knowledge base inline in the chat: the RFIs, submittals, code books and spec
-sections that mention a topic, how they connect, and the concepts they share.
-The user explores it. **You never see the map, only a short summary.** Call it
-from the main thread, never through the researcher.
+`show_rfi_graph(query, project_id=None)` is a spec database tool
+(`codebook-knowledge-hub`, or `rfi-knowledge-hub` on a seat not yet renamed).
+It opens an interactive map of the knowledge base inline in the chat: the
+spec sections and code books that mention a topic, how they connect, and the
+concepts they share. The user explores it. **You never see the map, only a
+short summary.** Call it from the main thread, never through the researcher.
+
+**Past RFIs and submittals are no longer in the knowledge base**; they are in
+the CA tracker. A map built before that change may still show some. When the
+user wants to know how EPLUS answered a topic across projects, that is the
+past-response search in Step 2 (mode `precedent`), not the map. If they ask
+for both, do both and say which is which.
 
 **When.** The user wants to see, map, visualize or explore how a topic
 connects across projects and documents: "show me how card reader RFIs connect
@@ -32,10 +39,12 @@ answer plus "show me" gets both: the map, and the researcher for the answer.
 **After the call.** The result carries `status`, `counts` (rfi, submittal,
 codebook, spec, concept, other), up to five `top_documents`, and `themes`.
 
-- `success`: one to three sentences to orient the user — how many RFIs and
-  submittals, the top documents, the themes — then let them explore. Do not
-  describe nodes or links you cannot see, and name no connection beyond
-  `top_documents` and `themes`.
+- `success`: one to three sentences to orient the user — how many documents
+  of each kind the counts give, the top documents, the themes — then let them
+  explore. Do not describe nodes or links you cannot see, and name no
+  connection beyond `top_documents` and `themes`. The `rfi` and `submittal`
+  counts are zero once the knowledge base has been rebuilt; do not read that
+  as "EPLUS never answered this".
 - `empty`: say nothing matched and suggest a shorter or different wording.
   If they want a written search of the topic instead, that is Step 2.
 - `error`: follow the failure protocol in the skill.
@@ -51,22 +60,21 @@ to the chat or asks you anything.
 **Selections.** When the user clicks a node you silently receive one line:
 `In the RFI knowledge graph for "<query>", the user selected <type> "<label>" (<project>).`
 There is nothing to answer. It matters only if the user later refers to it
-("that one", "what's this RFI about?"). Then spawn `rfi-researcher` with
-`model: haiku` on the direct path: the RFI number or the label's key words as
-the named authority, the project from the note as project_id, mode
-`precedent`. Answer from its brief. The note carries no file path; the
-researcher finds the document. If the haiku override is refused, spawn it on
-its default model. A question about that document that needs a determination
-or a draft is a normal Step 2.
+("that one", "what does this section say?"). Then spawn `rfi-researcher` with
+`model: haiku` on the direct path: the label's key words or section number as
+the named authority, the project from the note, mode `determination`. If the
+selected node is an RFI or a submittal, use mode `precedent` with its number
+instead, so the researcher reads it from the CA tracker. Answer from its
+brief. The note carries no file path; the researcher finds the document. If
+the haiku override is refused, spawn it on its default model. A question
+about that document that needs a determination or a draft is a normal Step 2.
 
 **Never call `rfi_graph_data` or `rfi_graph_expand`.** They are the map's own
 helpers, hidden from the model; if either shows up in your tool list, leave it
 alone.
 
-**Limits.** The map is built from a snapshot of the knowledge graph, so
-submitted responses captured automatically from Procore / ACC appear after
-ingestion and a graph rebuild (the server picks up a rebuild on its own). It
-shows at most 140 nodes, starting from the 12 best label matches and going one
+**Limits.** The map is built from a snapshot of the knowledge graph (the
+server picks up a rebuild on its own). It shows at most 140 nodes, starting from the 12 best label matches and going one
 step out, and leaves out generic hubs such as company names and umbrella spec
 sections. Documents are merged and renamed, e.g. "RFI 119 · Card Biometric
 Reader Location Confirmation". Say so if the user asks why a document is
