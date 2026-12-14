@@ -62,3 +62,4 @@ across Windows, macOS, web, and PDF reviewers.
   - Do NOT stretch, condense, or distort the logo.
   - Do NOT use the logo as part of a sentence or phrase.
   - Do NOT rotate the logo in any way.
+- **Files:** the table in `SKILL.md`, Step 2, says which file goes where. The `EPlus-Type-Logo...` files are the text without the icon: do not use them.

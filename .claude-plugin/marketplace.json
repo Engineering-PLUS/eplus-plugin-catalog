@@ -1,10 +1,7 @@
 {
   "name": "eplus-claude-plugins",
   "description": "Claude Code plugins for Engineering Plus AEC workflows",
-  "owner": {
-    "name": "Victor Ortega",
-    "email": "victor.ortega@eplusadvisors.com"
-  },
+  "owner": {"name": "Engineering Plus"},
   "plugins": [
     {
       "name": "eplus-office-skills",

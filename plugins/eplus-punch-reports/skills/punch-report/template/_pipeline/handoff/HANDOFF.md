@@ -50,16 +50,17 @@ Condensed from `LESSONS-LEARNED.md`. Keep this to the ones that cost real time.
 
 ```bash
 cd _pipeline
-bash scripts/smoke_test.sh     # tooling check
-bash scripts/run_pipeline.sh   # five steps + verify
+bash scripts/install_deps.sh && bash scripts/smoke_test.sh     # tooling check
+<scope rules> bash scripts/run_pipeline.sh                     # five steps + verify
 ```
 
 Outputs the .docx, the file of record (a convenience PDF only on request, via
-`scripts/export_pdf.py`). Deps: `bash scripts/install_deps.sh`, then
-`bash scripts/smoke_test.sh`.
+`scripts/export_pdf.py`).
 
-Scope lives in exactly one place, `SCOPE` in `run_pipeline.sh`. Cover and footer
-strings live in `build/report.config.json`, not in the renderer.
+Scope is the variables in front of `run_pipeline.sh` (`SCOPE`, `TITLE`,
+`CREATED_AFTER`, `DROP_PHRASES`). This report's values are in `../CLAUDE.md` and
+the "Scope rules" row of `../PROCESS-LOG.md`; without them the run takes every
+item in the pull. Cover and footer strings live in `build/report.config.json`, not in the renderer.
 
 ## Not carried forward, and why
 

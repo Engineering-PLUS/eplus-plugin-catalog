@@ -9,7 +9,7 @@ document, and Claude combines them into a finished, editable deliverable.
 1. Say: "Now I'll make you a real Word document with our branding, so you can
    see how skills stack."
 2. Load the `eplus-branding` skill and follow it (Arial, Primary Blue headings,
-   the EPLUS logo from its assets). Then build a one-page `.docx` with the
+   the logo file its table gives for a light background, `EPlus-Logo.png`). Then build a one-page `.docx` with the
    built-in Word (docx) skill:
    - Title: "Getting started with Claude, {{first name}}"
    - A short "About you" block from demo 2 (skip it if they skipped demo 2)

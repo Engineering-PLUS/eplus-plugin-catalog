@@ -5,8 +5,8 @@ with the spoken transcript following along, and the whole library can be
 browsed and searched from the same player, including by what is said in the
 videos.
 
-The library is the `epu-video-library` connector (118 videos, checked
-2026-10-09). Since player v4 (2026-10-14) **one `play_video` call renders the
+The library is the `epu-video-library` connector (160 videos, checked
+2026-12-10). Since player v4 (2026-10-14) **one `play_video` call renders the
 whole thing**: the video, a Transcript tab that follows playback and can be
 searched, and a Library tab with the folder tree and a search box over titles,
 folders and transcripts. `browse_library` renders a second, separate widget,
@@ -14,7 +14,7 @@ and every `search_videos` call adds more results to the chat. **This demo
 makes exactly one tool call.** No browsing, no searching, no second video.
 
 The video to play is the library's own introduction:
-`EPLUS University Video Library Intro.mp4`, 2 min 28 s, at the top of the
+`EPLUS University Video Library Intro.mp4`, 3 min 7 s, at the top of the
 library, ref `01HYRW3YUH76QRJ5KXDNBJVEJQWLHPDNPS`.
 
 ## Steps
@@ -23,7 +23,7 @@ library, ref `01HYRW3YUH76QRJ5KXDNBJVEJQWLHPDNPS`.
    connector's `play_video`. If it is not there, say "The video library isn't
    connected on this seat, so I'll skip that one." and move on; no card.
 2. Say: "EPLUS has a library of training videos, and they play right here in
-   the chat. Here's the library's own two-minute introduction."
+   the chat. Here's the library's own three-minute introduction."
 3. Call `play_video` once, with `ref` set to the ref above and nothing else.
    The player appears under your message. If the call errors because the ref
    is not found (the file was moved), call `search_videos` once with

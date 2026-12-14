@@ -25,6 +25,7 @@ were embedded, or inspect the footer. Those are what render_preview.py is for.
 Usage:
     python3 verify_report.py build/<Project>-Punch-Report-DRAFT-v0.1.docx
 """
+import html
 import json
 import os
 import re
@@ -40,6 +41,70 @@ try:
 except Exception:  # pragma: no cover
     VOICE_BANNED = [r"\b(photo(graph)?s?|images?)\s+(show|depict|capture)", r"\bthis photo",
                     r"\bin the frame", r"\bfield engineer"]
+
+
+def visits_by_date(master):
+    """(the section titles visit_sections "by_date" prints, [[date, first item, last item], ...] when the
+    items of one date do not stand together, so that there are none). gen_report.js has the same rule."""
+    runs = []
+    for m in master:
+        d = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", str(m.get("date_recorded") or "").strip())
+        day = (d[3], d[1].zfill(2), d[2].zfill(2)) if d else None
+        if day and (not runs or runs[-1][0] != day):
+            runs.append([day, m["plangrid_ref"], m["plangrid_ref"]])
+        elif runs:                                    # no date: it stays in the section it stands in
+            runs[-1][2] = m["plangrid_ref"]
+    days = sorted({day for day, _, _ in runs})
+    if len(runs) > len(days):
+        return [], [[f"{m}/{d}/{y}", a, b] for (y, m, d), a, b in runs]
+    return [f"Site Visit {days.index(day) + 1}, {day[1]}/{day[2]}/{day[0]}" for day, _, _ in runs] if len(days) > 1 else [], []
+
+
+def visits_by_breaks(breaks, master, items):
+    """(the section titles an explicit "visit_breaks" prints, what the user has to check about them).
+    gen_report.js starts the sections by the same rule: a break whose item left the report goes to the
+    next one in number order, and is left out when the section after it starts there already."""
+    def ref(m):
+        return str(m.get("plangrid_ref") or "").lstrip("#")
+
+    def number(m):
+        return int(ref(m)) if ref(m).isdigit() else None
+    every, titles, starts, notes = [], [], {}, []
+    for i, b in enumerate(breaks):
+        before = str(b.get("before")).replace("#", "", 1)
+        at = next((k for k, m in enumerate(master) if before in (ref(m), m.get("uid"))), None)
+        n = number(master[at]) if at is not None else next(
+            (t["number"] for t in items if before in (str(t.get("number")), t.get("uid"))), None)
+        every.append([b.get("title") or f"Site Visit {i + 1}", before, at, n])
+    for title, before, at, n in every:
+        if at is None and n is not None:
+            later = sorted((number(m), k) for k, m in enumerate(master) if (number(m) or -1) >= n)
+            if not later or any(o[2] == later[0][1] or (o[3] or -1) > n and o[3] <= later[0][0] for o in every):
+                notes.append(f"'{title}' starts at #{n}, which is not in the report any more, and no other item belongs to it, so the "
+                             "heading is left out")
+                continue
+            at = later[0][1]
+            notes.append(f"'{title}' started at #{n}, which is not in the report any more; it starts at the next item, "
+                         f"#{later[0][0]}. Check that this one is of that visit")
+        titles.append(title)
+        starts.setdefault(at, title)                  # a break that names no item at all: the render refuses it
+    numbers = [number(m) for m in master if number(m) is not None]
+    under, unsure, wrong = None, False, {}
+    for k, m in enumerate(master):
+        under = starts.get(k, under)
+        dates = {(y, a.zfill(2), d.zfill(2)) for a, d, y in re.findall(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", under or "")}
+        own = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", str(m.get("date_recorded") or "").strip())
+        if len(dates) == 1 and own:
+            if (own[3], own[1].zfill(2), own[2].zfill(2)) not in dates:
+                wrong.setdefault(under, []).append(f"{m['plangrid_ref']} of {own[0]}")
+        elif number(m) is not None:
+            unsure = True                             # nothing but the reader says which visit it is of
+    if numbers != sorted(numbers) and (wrong or unsure):
+        notes.append("the items were put in another order, and a heading in visit_breaks is tied to one item, so items can stand "
+                     "under another visit's heading now. Check that each item stands under its own visit")
+    notes += [f"under '{title}' stand item(s) recorded on another date: " + ", ".join(refs[:12]) + (", ..." if len(refs) > 12 else "")
+              for title, refs in wrong.items()]
+    return titles, notes
 
 
 USAGE = ("usage: verify_report.py <report.docx> [master_report_items.json]\n"
@@ -77,30 +142,32 @@ def main():
             cfg = {}
 
     # visible text only, so XML attributes cannot create false positives
-    text = " ".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", doc))
+    # unescaped, so "Data Hall 1 & 2" is compared as it reads and not as "&amp;"
+    text = html.unescape(" ".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", doc)))
     norm = re.sub(r"\s+", " ", text)
 
     # Visit sections, derived exactly as gen_report.js derives them, so the
     # expected TOC entry count includes them.
-    visit_titles = []
+    visit_titles, visit_notes = [], []
     if isinstance(cfg.get("visit_breaks"), list) and cfg["visit_breaks"]:
-        visit_titles = [b.get("title") or f"Site Visit {i + 1}" for i, b in enumerate(cfg["visit_breaks"])]
+        try:
+            with open(os.path.join(os.path.dirname(master_path) or ".", "..", "data", "items.json"), encoding="utf-8") as fh:
+                items = json.load(fh)
+        except (OSError, ValueError):
+            items = []
+        visit_titles, visit_notes = visits_by_breaks(cfg["visit_breaks"], master, items)
     elif cfg.get("visit_sections") == "by_date":
-        last, n = object(), 0
-        for m in master:
-            d = m.get("date_recorded")
-            if d != last:
-                n += 1
-                visit_titles.append(f"Site Visit {n}, {d or 'date not recorded'}")
-                last = d
-        if len(visit_titles) < 2:
-            visit_titles = []
+        visit_titles = visits_by_date(master)[0]
     n_visits = len(visit_titles)
 
     pagerefs = re.findall(r"PAGEREF\s+(\w+)", doc)
     bookmarks = set(re.findall(r'w:bookmarkStart[^>]*w:name="((?:punchitem|visit)\d+)"', doc))
     media = [n for n in z.namelist() if n.startswith("word/media/")]
-    expected_photos = sum(len(m["photo_paths"]) for m in master)
+    # Pictures in the body, not files in word/media/: that folder also holds the
+    # letterhead and the clips, so a lost photo never brought the count down.
+    unavailable = norm.count("[image unavailable]")
+    clips = 0 if cfg.get("sheet_clips") is False else sum(not m.get("blank") for m in master) - norm.count("(no pin clip)")
+    expected_drawings = sum(len(m["photo_paths"]) for m in master) - unavailable + clips
 
     checks = []
 
@@ -113,9 +180,13 @@ def main():
     checks.append(("Date Recorded populated from the pin date", n_na <= len(undated),
                    f"{n_na} item(s) read 'Date Recorded N/A' but only {len(undated)} lack a pin date "
                    f"{undated}; rebuild the master (build_master.py writes date_recorded)"))
-    if undated:
+    # A report from notes and photos has no pins, and a row a reviewer added has no pin:
+    # a date nobody gave is a question for the finish list, not a broken pull.
+    no_pin = [m["plangrid_ref"] for m in master if cfg.get("sheet_clips") is False or m.get("origin") == "reviewer_added"]
+    lost = [r for r in undated if r not in no_pin]
+    if lost:
         checks.append(("every item carries a pin date (created_at)", False,
-                       f"missing on {undated}; the pull's created_at did not reach items.json"))
+                       f"missing on {lost}; the pull's created_at did not reach items.json"))
 
     # Deleted pins kept (deleted_pins keep) are bannered, one banner per pin, and
     # nothing else is.
@@ -126,7 +197,7 @@ def main():
 
     # Visit section titles appear in the body when configured.
     for t in visit_titles:
-        checks.append((f"visit section present: {t}", t in norm, "title not found in the body text"))
+        checks.append((f"visit section present: {t}", re.sub(r"\s+", " ", t) in norm, "title not found in the body text"))
 
     # content integrity
     checks.append(("no em or en dashes", not DASH_RE.findall(text),
@@ -139,7 +210,7 @@ def main():
         # Human-approved wording is exempt here exactly as in build_master.py;
         # update_report.py marks every user edit user_reviewed, so without this
         # the verifier could fail a sentence the build already accepted.
-        if m.get("origin") in ("reviewer_final", "user_reviewed"):
+        if m.get("origin") in ("reviewer_final", "user_reviewed", "reviewer_added"):
             continue
         for pat in VOICE_BANNED:
             hit = re.search(pat, m["description"], re.I)
@@ -235,8 +306,11 @@ def main():
     checks.append(("one page break per item",
                    doc.count("<w:pageBreakBefore/>") >= n_items,
                    f"got {doc.count('<w:pageBreakBefore/>')}"))
-    checks.append(("all photos embedded", len(media) >= expected_photos,
-                   f"{len(media)} media vs {expected_photos} photos"))
+    checks.append(("all photos embedded" + (f", {unavailable} marked unavailable (listed in the finish list)" if unavailable else ""),
+                   doc.count("<w:drawing>") >= expected_drawings,
+                   f"{doc.count('<w:drawing>')} pictures in the body, expected {expected_drawings}"))
+    empty = [t for t in re.findall(r"<w:tbl>(?:(?!<w:tbl>).)*?</w:tbl>", doc, re.S) if not re.search(r"<w:tr[ >]", t)]
+    checks.append(("no table without rows", not empty, f"{len(empty)} found"))
 
     # Letterhead must be native, not a pasted strip. The renderer builds it as a
     # two-column table in the header (EP logo + URL images left, "Technology
@@ -266,9 +340,11 @@ def main():
     # with it) and nowhere else. The body is verified here; the cover file, when
     # one was written, is verified below.
     ep_no = str(cfg.get("ep_project_no") or "").strip()
+    # whole number only: 27625 is not "in" a cabinet called 127625
+    ep_re = re.compile(rf"(?<!\d){re.escape(ep_no)}(?!\d)")
     if ep_no and not ep_no.startswith("<"):
         checks.append(("EP project number not in the body (cover only)",
-                       ep_no not in norm,
+                       not ep_re.search(norm),
                        f"'{ep_no}' appears in the body text"))
 
     # Page 1 of the body is blank in every cover_mode but "none": its own section
@@ -289,15 +365,15 @@ def main():
     if cover_mode == "template" and os.path.isfile(cover_path):
         cz = zipfile.ZipFile(cover_path)
         cdoc = cz.read("word/document.xml").decode("utf8")
-        ctext = re.sub(r"\s+", " ", " ".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", cdoc)))
+        ctext = re.sub(r"\s+", " ", html.unescape(" ".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", cdoc))))
         cids = [m.group(1) for m in re.finditer(r'<wp:docPr\b[^>]*id="(\d+)"', cdoc)]
         checks.append(("cover: no schema-illegal element names", "<undefined" not in cdoc, "found <undefined>"))
         checks.append(("cover: wp:docPr ids are unique", len(cids) == len(set(cids)), f"{cids}"))
         checks.append(("cover: one section", cdoc.count("<w:sectPr") == 1,
                        f"{cdoc.count('<w:sectPr')} sections; the cover is one page"))
         if ep_no and not ep_no.startswith("<"):
-            checks.append(("cover: EP project number present", ep_no in ctext, f"'{ep_no}' missing from the cover"))
-        sub = str(cfg.get("cover_subtitle") or "").strip()
+            checks.append(("cover: EP project number present", bool(ep_re.search(ctext)), f"'{ep_no}' missing from the cover"))
+        sub = re.sub(r"\s+", " ", str(cfg.get("cover_subtitle") or "")).strip()
         if sub and not sub.startswith("<"):
             checks.append(("cover: building / subtitle present", sub in ctext, f"'{sub}' missing"))
         # Every walk date in the pull is on the cover: a two-day walk shows both
@@ -328,7 +404,7 @@ def main():
                        "the draft block belongs in the first Editor's Note, not on the cover"))
         # Template hint text ("<Client and project as it reads ...>") must never
         # reach the cover; an unknown fact renders as a red [MISSING: ...] marker.
-        checks.append(("cover: no template placeholder text", "&lt;" not in ctext and "<" not in ctext,
+        checks.append(("cover: no template placeholder text", "<" not in ctext,
                        "a '<...>' template hint is on the cover; set the field or leave it empty"))
         # distinct markers: a coversheet's text boxes carry each field twice (Word's drawing and its fallback)
         n_missing = len(set(re.findall(r"\[MISSING: [^\]]+\]", ctext)))
@@ -342,6 +418,8 @@ def main():
         print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + ("" if ok else f"  <- {detail}"))
         failed += not ok
 
+    for note in visit_notes:
+        print(f"WARNING: visit headings: {note} (visit_breaks in build/report.config.json)")
     print(f"\n  embedded media: {len(media)}  |  file size: {os.path.getsize(path)/1e6:.1f} MB")
     print("\n  NOTE: page numbers are Word fields. They are blank or stale until Word")
     print("  updates them, which it does on open and on PDF export. Ctrl+A then F9 forces it.")

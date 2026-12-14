@@ -52,7 +52,7 @@ except ImportError:  # older PyMuPDF
 LABELS = ("Status", "Type", "Created", "Last Updated", "Sheet", "Description", "Photos",
           "Assigned To", "Assignee", "Due Date", "Room", "Location", "Manager", "Root Cause",
           "Cost Impact", "Schedule Impact", "Watchers")
-TITLE_RE = re.compile(r"^#(\d+)\s+(.*)$")
+TITLE_RE = re.compile(r"^#(\d+)(?:\s+(.*))?$")   # a pin with no title prints "#12" alone
 DATE_RE = re.compile(r"^[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2} [AP]M$")
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # header lines that are never the project address
@@ -151,7 +151,7 @@ def main():
         print(f"project      : {project or '(no header)'}")
         print(f"address      : {address or '(none in the header)'}")
         return 0
-    tasks, cur = [], None
+    tasks, cur, unread = [], None, []
     for pno, page in enumerate(doc):
         bl = blocks(page)
         title = next((TITLE_RE.match(ln) for b in bl for ln in b[4]
@@ -159,12 +159,16 @@ def main():
         fields = labelled(bl)
         if title and "Status" in fields:
             num = int(title.group(1))
-            cur = {"uid": f"pdftask-{num}", "number": num, "title": title.group(2).strip(),
+            # PlanGrid lets two tasks share a number: the uid must still tell them apart
+            same = sum(1 for t in tasks if t["number"] == num)
+            tag = f"{num}-task{same + 1}" if same else str(num)
+            cur = {"uid": f"pdftask-{tag}", "number": num, "title": (title.group(2) or "").strip(),
                    "deleted": False, "photos": [], "page": pno + 1}
             tasks.append(cur)
             val = lambda k: " ".join(fields[k][1]).strip() if k in fields else ""
             cur["status"] = val("Status").lower()
             cur["type"] = val("Type")
+            cur["room"] = val("Room") or val("Location")
             created = fields.get("Created", (None, []))[1]
             cur["created_at"] = iso(created[0]) if created else None
             # an e-mail address wraps across lines in the PDF ("...@eplusadvisor" / "s.com")
@@ -186,12 +190,24 @@ def main():
             cur["description"] = re.sub(r"\s+", " ", desc).strip()
         elif cur is None:
             continue  # the title page and the contents
+        else:
+            # a continuation page: anything but photos on it is text this parser does
+            # not place (a long description running over), so it is named below
+            caps = {t for c in captions(bl) for t in c[2:5]}
+            more = " ".join(ln for b in bl for ln in b[4] if ln not in caps and ln not in LABELS
+                            and not NOT_ADDRESS_RE.match(ln))
+            if more:
+                unread.append(f"#{cur['number']} page {pno + 1}: {more[:300]!r}")
         # captions on the item page and on its continuation pages, in order
         for _x, _y, ptitle, author, when in captions(bl):
             k = len(cur["photos"]) + 1
-            cur["photos"].append({"uid": f"pdfphoto-{cur['number']}-{k}", "title": ptitle,
+            cur["photos"].append({"uid": f"pdfphoto-{cur['uid'][len('pdftask-'):]}-{k}", "title": ptitle,
                                   "created_by": author, "created_at": iso(when)})
 
+    if not tasks:
+        # before any write: a wrong PDF must not replace a good tasks.json
+        print("ERROR: no task pages found; is this a PlanGrid Task Report? Nothing was written.", file=sys.stderr)
+        return 1
     for t in tasks:
         t["photos_count"] = len(t["photos"])
     os.makedirs(args.out, exist_ok=True)
@@ -210,9 +226,13 @@ def main():
     nodesc = [t["number"] for t in tasks if not t["description"]]
     if nodesc:
         print(f"no description: {nodesc}")
-    if not tasks:
-        print("ERROR: no task pages found; is this a PlanGrid Task Report?", file=sys.stderr)
-        return 1
+    twice = sorted(n for n, c in Counter(t["number"] for t in tasks).items() if c > 1)
+    if twice:
+        print(f"WARNING      : more than one task is numbered {twice}; each is kept as its own item")
+    if unread:
+        print("TEXT NOT READ from continuation pages; add it to the item's description when drafting:")
+        for u in unread:
+            print(f"  {u}")
     print("next         : extract_pdf_photos.py, then adapt_mcp_pull.py, then run_pipeline.sh")
     return 0
 

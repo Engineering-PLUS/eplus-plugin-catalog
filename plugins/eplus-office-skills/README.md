@@ -20,10 +20,11 @@ hand-writing replacements.
 | `epu` | `/epu`: opens the EPLUS University video library browser at its root, with no text around it. Needs the `epu-video-library` connector. |
 
 `eplus-branding` carries its brand summary, logo assets, and
-the Brand Guidelines PDF inside the skill folder. `workflow-packager` and
-`eplus-getting-started` have no server dependency; `eplus-getting-started` uses only
-the app's built-in tools (the browser, memory, save_skill, scheduled tasks)
-plus `eplus-branding`. `epu` and the tour's video demo call the
+the Brand Guidelines PDF inside the skill folder; the table in its `SKILL.md`
+says which logo file goes where. `workflow-packager` has no server dependency.
+`eplus-getting-started` uses the app's built-in tools (the browser, memory,
+save_skill, scheduled tasks), `eplus-branding`, and the Microsoft 365 connector
+for the user's name. `epu` and the tour's video demo call the
 `epu-video-library` managed connector and do nothing without it. Nothing in this
 plugin needs a local process.
 
@@ -34,23 +35,13 @@ vendored.
 
 ## Installation
 
-**This plugin is a required install for the Cowork fleet.** The fleet is
-Cowork-only (Claude Code CLI is disabled), so distribution goes through
-the claude.ai admin console, not managed settings:
+The desktop bootstrap config delivers the `eplus-claude-plugins` marketplace and
+this plugin to every seat; there is nothing to install by hand. A seat takes a
+new copy when `version` in `.claude-plugin/plugin.json` goes up on the branch its
+profile follows.
 
-1. Go to [Organization settings > Plugins](https://claude.ai/admin-settings/plugins)
-   (Owner/Primary Owner, Team/Enterprise plan; Cowork and Skills must be
-   enabled).
-2. Connect this repository as a GitHub-synced marketplace (repo must stay
-   private/internal; the Claude GitHub App handles sync).
-3. Set this plugin's installation preference to **Required** — it
-   auto-installs for all org members and cannot be disabled or
-   uninstalled.
-
-**Sync behavior:** automatic sync runs only when a PR containing a plugin
-**version bump** merges to the default branch. Direct pushes do not
-trigger a sync — bump `version` in `.claude-plugin/plugin.json` in every
-release PR, or trigger manually via "Update" on the marketplace.
+**This repository is public.** Never commit a password, a token, a client file or
+anything else that is not meant to be read by anyone.
 
 Verify by asking Claude to "style this deck with EPLUS branding" —
 `eplus-branding` should load. For the packager, attach 3+

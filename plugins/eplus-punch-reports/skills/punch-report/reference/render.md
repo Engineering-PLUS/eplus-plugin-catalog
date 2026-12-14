@@ -11,8 +11,9 @@ RENDER_ONLY=1 bash scripts/run_pipeline.sh
 ```
 
 That runs `build_master.py`, `gen_report.js`, `fix_bookmark_ids.py`,
-`verify_report.py` and the review-sheet export (`build/<report>-Review.xlsx`)
-in order, and is the only supported way to render: a bare
+`fill_cover.py`, `verify_report.py`, `run_record.py`, the review-sheet export
+(`build/<report>-Review.xlsx`) and `finish_list.py` in order, and is the only
+supported way to render: a bare
 `node scripts/gen_report.js build` leaves duplicate bookmark ids in the file
 and skips the verifier. `bash scripts/run_pipeline.sh` without the variable
 runs the data steps first.
@@ -32,7 +33,10 @@ worker's patch:**
 - **Visit sections** come from `report.config.json`: `"visit_sections":
   "by_date"` puts a Heading 1 titled "Site Visit N, MM/DD/YYYY" at the top of
   the first item of each pin date, or `"visit_breaks": [{"before": <PlanGrid
-  number>, "title": "..."}, ...]` names them explicitly. The heading is
+  number>, "title": "..."}, ...]` names them explicitly. Visits are numbered in date
+  order. When the items of one date do not stand together (a reviewer's order), no
+  date headings are printed and the finish list says so; a break whose item was
+  dropped moves to the next item, with a WARNING. The heading is
   Heading 1 without item numbering, so the TOC lists it and Word's Update
   Table keeps it; it carries that item's page break. A `before` that names no
   item fails the render. Without either key the report is a flat list and
@@ -66,8 +70,8 @@ exported body PDF gets replaced by the coversheet (in Bluebeam, or with
 counted that page, "Page 2 of 10" stays right with no field tricks. Never put
 a header or footer on that section.
 
-Read the `docx` skill for mechanics and `eplus-branding` for styling
-if you need to modify the renderer. Its defaults are all learned the hard way —
+The renderer is not edited during a run: a layout need no config key covers is
+an Open question and a `report_issue`. Its defaults are all learned the hard way —
 **do not re-derive them**:
 
 **The cover is EPLUS's own coversheet, filled in, never drawn.** Until
@@ -208,4 +212,4 @@ main thread, not a renderer edit. Any test render or negative-control file
 goes under `build/_scratch/`, never beside the real output, and is never
 removed by the worker.
 
-Next: `reference/verify-and-deliver.md` (verify the OOXML, keep it editable, deliver once).
+Next: `reference/verify-and-deliver.md` (verify the OOXML, keep it editable, deliver).

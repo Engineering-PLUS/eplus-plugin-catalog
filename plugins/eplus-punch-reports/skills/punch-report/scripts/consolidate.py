@@ -52,11 +52,12 @@ def parse_only(spec):
         chunk = chunk.strip()
         if not chunk:
             continue
-        if "-" in chunk:
-            lo, hi = chunk.split("-", 1)
-            keep.update(range(int(lo), int(hi) + 1))
-        else:
-            keep.add(int(chunk))
+        # "#11", "11 - 30" and "11\u201330" are all ways people write this
+        m = re.fullmatch(r"#?(\d+)(?:\s*[-\u2013\u2014]\s*#?(\d+))?", chunk)
+        if not m:
+            sys.exit(f"ERROR: --only {spec!r}: {chunk!r} is not a PlanGrid number or a range such as 11-30")
+        lo, hi = int(m.group(1)), int(m.group(2) or m.group(1))
+        keep.update(range(min(lo, hi), max(lo, hi) + 1))
     return keep
 
 
@@ -73,7 +74,7 @@ def find_deltas(root):
     Sort by the window start date parsed out of the folder name rather than
     lexically, so the merge order is chronological whatever the naming.
     """
-    hits = glob.glob(os.path.join(root, "delta_*_to_*"))
+    hits = glob.glob(os.path.join(glob.escape(root), "delta_*_to_*"))
     hits = [h for h in hits if os.path.isdir(h)]
 
     def key(path):
@@ -88,9 +89,9 @@ def index_photo_files(dirs):
     """uid -> absolute path, across every photo directory in the pull."""
     index = {}
     for d in dirs:
-        for p in glob.glob(os.path.join(d, "*.jpg")):
-            uid = os.path.basename(p).split("__")[0]
-            index[uid] = p
+        for name in sorted(os.listdir(d)):
+            if name.lower().endswith((".jpg", ".jpeg", ".png", ".heic", ".heif")):
+                index[os.path.splitext(name)[0].split("__")[0]] = os.path.join(d, name)
     return index
 
 
@@ -147,7 +148,11 @@ def main():
     # later delta replaces its earlier version rather than duplicating it.
     by_uid = {}
     for layer in layers:
-        for t in load_json(os.path.join(layer, "tasks.json"), []) or []:
+        rows = load_json(os.path.join(layer, "tasks.json"), []) or []
+        if isinstance(rows, dict):
+            sys.exit(f"ERROR: {layer} holds a raw PlanGrid connector packet, not a pull. Run "
+                     f"python3 scripts/adapt_mcp_pull.py --pull \"{layer}\" and use the folder it writes.")
+        for t in rows:
             by_uid[t["uid"]] = t
     tasks = list(by_uid.values())
     tasks_src = " + ".join(os.path.basename(l) or "." for l in layers)
@@ -165,7 +170,7 @@ def main():
     # task_details, merged, later layers win on collision
     details = {}
     for base_dir in layers:
-        for f in glob.glob(os.path.join(base_dir, "task_details", "*.json")):
+        for f in glob.glob(os.path.join(glob.escape(base_dir), "task_details", "*.json")):
             d = load_json(f)
             if d:
                 details[d["task_uid"]] = d
@@ -175,7 +180,9 @@ def main():
     items, missing_photos = [], []
     dropped_deleted, dropped_title, dropped_date, dropped_phrase, near_miss = [], [], [], [], []
     kept_deleted = []
-    for t in sorted(tasks, key=lambda z: z.get("number", 0)):
+    # ties (two tasks, one number) always fall the same way, whatever order a pull lists
+    # them in: the review sheet calls them "#7" and "#7 (2)" by this order
+    for t in sorted(tasks, key=lambda z: (z.get("number", 0), str(z.get("created_at") or ""), str(z["uid"]))):
         num = t.get("number")
         if keep is not None and num not in keep:
             continue
@@ -250,6 +257,16 @@ def main():
             "deleted_in_plangrid": is_deleted,
         })
 
+    # Scope numbers the pull does not hold at all, and numbers two tasks share:
+    # both lose an item quietly if nobody says so.
+    not_in_pull = sorted(keep - {t.get("number") for t in tasks}) if keep else []
+    shared = sorted(n for n, c in Counter(i["number"] for i in items).items() if c > 1)
+    live = Counter(i["number"] for i in items if not i["deleted_in_plangrid"])
+    if tasks and not items:
+        sys.exit(f"ERROR: the scope rules leave no items (the pull holds {len(tasks)} tasks, numbers "
+                 f"{min(t.get('number') or 0 for t in tasks)} to {max(t.get('number') or 0 for t in tasks)}). "
+                 f"{args.out} was not changed.")
+
     # Possible duplicate pins, from data only: two items sharing a photo uid, or
     # two photo files with identical bytes. Similar-looking photos are NOT a
     # signal (field result 2026-09-09: two distinct blank-wall pins were raised as
@@ -289,6 +306,7 @@ def main():
             "dropped_title": dropped_title,
             "dropped_created_on_or_before": dropped_date, "dropped_phrase": dropped_phrase,
             "near_miss": near_miss,
+            "not_in_pull": not_in_pull, "shared_numbers": shared, "missing_photos": missing_photos,
             "possible_duplicates": possible_duplicates,
             "rules": {"only": args.only, "title": args.title, "created_after": created_after,
                       "drop_phrases": args.drop_phrase, "keep_deleted": args.keep_deleted},
@@ -313,8 +331,15 @@ def main():
         print(f"dropped, created on/before {created_after} : {dropped_date}")
     if drop_phrases:
         print(f"dropped, record-only phrase : {dropped_phrase}")
+    if not_in_pull:
+        print(f"NOT IN THE PULL, asked for by --only : {not_in_pull}  <- tell the user; the pull may be too narrow")
+    if shared:
+        print(f"SHARED NUMBERS   : {shared} each belong to more than one PlanGrid task. Draft one entry per task, "
+              "each with its \"uid\" from items.json")
+        if any(live[n] < 2 for n in shared):
+            print(f"   of these, {[n for n in shared if live[n] < 2]} count a task PlanGrid deleted, which the report leaves out unless deleted_pins is keep")
     if near_miss:
-        print("NEAR-MISS (kept; ask the user before drafting):")
+        print("NEAR-MISS (kept; name them in the finish list, do not stop to ask):")
         for num, desc in near_miss:
             print(f"   #{num}: {desc!r}")
     print(f"items            : {len(items)}")
@@ -328,7 +353,7 @@ def main():
     if missing_photos:
         print(f"MISSING BINARIES : {missing_photos}", file=sys.stderr)
     if possible_duplicates:
-        print(f"POSSIBLE DUPLICATE PINS (shared photo) : {possible_duplicates}  <- ask the user; the only photo-based duplicate signal")
+        print(f"POSSIBLE DUPLICATE PINS (shared photo) : {possible_duplicates}  <- keep both and name them in the finish list; the only photo-based duplicate signal")
     print("sheet usage      :", dict(Counter(i["sheet_name"] for i in items)))
     print(f"wrote {args.out}")
 

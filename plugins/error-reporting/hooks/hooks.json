@@ -7,7 +7,8 @@
           {
             "type": "command",
             "command": "& \"${CLAUDE_PLUGIN_ROOT}\\scripts\\note-identity.ps1\"",
-            "shell": "powershell"
+            "shell": "powershell",
+            "timeout": 30
           }
         ]
       }
@@ -19,7 +20,8 @@
           {
             "type": "command",
             "command": "& \"${CLAUDE_PLUGIN_ROOT}\\scripts\\stamp-identity.ps1\"",
-            "shell": "powershell"
+            "shell": "powershell",
+            "timeout": 30
           }
         ]
       }
@@ -31,7 +33,8 @@
           {
             "type": "command",
             "command": "& \"${CLAUDE_PLUGIN_ROOT}\\scripts\\egress-after-fetch.ps1\"",
-            "shell": "powershell"
+            "shell": "powershell",
+            "timeout": 30
           }
         ]
       }
@@ -43,7 +46,8 @@
           {
             "type": "command",
             "command": "& \"${CLAUDE_PLUGIN_ROOT}\\scripts\\report-tool-failure.ps1\"",
-            "shell": "powershell"
+            "shell": "powershell",
+            "timeout": 30
           }
         ]
       }

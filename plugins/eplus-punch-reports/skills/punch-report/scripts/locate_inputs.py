@@ -29,8 +29,9 @@ What it reports:
                    disk; else the plangrid MCP, and if it is missing or fails,
                    the Task Report PDF alone (task_report_to_pull.py); else
                    photos and notes (notes_to_items.py); else an empty report.
-  next version     the version the new render must carry, from the project
-                   folder's own deliveries (never from memory).
+  reports there    the punch reports already delivered to the project folder,
+                   each with its highest version. prefill_config.py gives the
+                   new one its name and its version.
 
 Connected folders are the entries of /sessions/<session>/mnt/ other than
 outputs/, uploads/ and dot-folders (.local-plugins, ...). Stdlib only.
@@ -43,7 +44,7 @@ import re
 import sys
 
 SKIP = {"outputs", "uploads"}
-PHOTO_EXT = (".jpg", ".jpeg", ".png", ".heic", ".webp")
+PHOTO_EXT = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp")
 NOTES_EXT = (".docx", ".txt", ".md", ".rtf")
 VERSION_RE = re.compile(r"-DRAFT-v(\d+)\.(\d+)", re.I)
 
@@ -55,7 +56,9 @@ def norm(s):
 def find_mnt(explicit):
     if explicit:
         return explicit if os.path.isdir(explicit) else None
-    cands = sorted(glob.glob("/sessions/*/mnt"))
+    # $HOME is this session's own folder; /sessions also holds every other session.
+    cands = [os.path.join(os.path.expanduser("~"), "mnt")]
+    cands = [c for c in cands if os.path.isdir(c)] or sorted(glob.glob("/sessions/*/mnt"))
     with_outputs = [c for c in cands if os.path.isdir(os.path.join(c, "outputs"))]
     return (with_outputs or cands or [None])[0]
 
@@ -83,7 +86,7 @@ def scan(folder, depth=3):
                 found["profile"] = p
             elif fl.endswith(".zip") and "punch-report" in fl:
                 found["packages"].append(p)
-            elif fl.endswith(".docx") and VERSION_RE.search(f) and not fl.startswith("~$") \
+            elif fl.endswith(".docx") and VERSION_RE.search(f) and "punch" in fl and not fl.startswith("~$") \
                     and not fl.endswith("-cover.docx"):
                 found["drafts"].append(p)
             elif fl.endswith(PHOTO_EXT) and not fl.startswith("~$"):
@@ -96,13 +99,14 @@ def scan(folder, depth=3):
     return found
 
 
-def highest_version(paths):
-    best = None
+def reports(paths):
+    """{report name without its version: highest version} of the drafts and packages among paths."""
+    best = {}
     for p in paths:
-        m = VERSION_RE.search(os.path.basename(p))
+        name = os.path.basename(p)
+        m = VERSION_RE.search(name)
         if m:
-            v = (int(m.group(1)), int(m.group(2)))
-            best = v if best is None or v > best else best
+            best[name[:m.start()]] = max(best.get(name[:m.start()], (0, 0)), (int(m.group(1)), int(m.group(2))))
     return best
 
 
@@ -142,15 +146,17 @@ def main():
     scans = {c: scan(c) for c in connected}
     if os.path.isdir(uploads):
         scans[uploads] = scan(uploads, depth=2)
-    v = highest_version(scans[project]["drafts"] + scans[project]["packages"]) if project else None
-    next_version = f"{v[0]}.{v[1] + 1}" if v else "0.1"
+    there = reports(scans[project]["drafts"] + scans[project]["packages"]) if project else {}
+    newest = {}                                     # the newest package of each report
+    for p in scans[project]["packages"] if project else []:
+        newest.setdefault(VERSION_RE.split(os.path.basename(p))[0], p)
 
     result = {
         "mnt": mnt, "outputs": outputs, "connected": connected, "hint": args.hint,
         "project_folder": project, "project_folder_reason": why,
         "deliver_to": project or outputs,
-        "next_version": next_version,
-        "latest_package": (scans[project]["packages"][0] if project and scans[project]["packages"] else None),
+        "reports": {name: f"{a}.{b}" for name, (a, b) in there.items()},
+        "latest_packages": list(newest.values()),
         "inputs": scans,
     }
     if args.json:
@@ -166,9 +172,10 @@ def main():
         print(f"                 Build and deliver into {outputs}; say so plainly in the final")
         print("                 message and ask for the folder there, never before the build.")
     print(f"deliver to     : {result['deliver_to']}")
-    print(f"next version   : v{next_version}" + (f"  (highest delivered there: v{v[0]}.{v[1]})" if v else "  (nothing delivered there yet)"))
-    if result["latest_package"]:
-        print(f"prior package  : {result['latest_package']}  (a re-run starts from it: init_workspace.sh --from-package)")
+    print("reports there  : " + ("; ".join(f"{name} v{a}.{b}" for name, (a, b) in sorted(there.items()))
+                                 or "none delivered there yet"))
+    for p in result["latest_packages"]:
+        print(f"prior package  : {p}  (to change THAT report: init_workspace.sh --from-package)")
     for folder, f in scans.items():
         label = os.path.basename(folder)
         bits = []

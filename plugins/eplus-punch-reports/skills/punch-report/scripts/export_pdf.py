@@ -41,7 +41,7 @@ HEADING_RE = re.compile(r"^\s*Item (\d+)\.", re.M)
 FIELD_RE = re.compile(
     r'(<w:r>(?P<rpr><w:rPr>(?:(?!</w:rPr>).)*</w:rPr>)<w:t xml:space="preserve">p\. </w:t></w:r>)'
     r'<w:r><w:fldChar w:fldCharType="begin"[^>]*/>'
-    r'<w:instrText xml:space="preserve"> PAGEREF (?P<anchor>punchitem(?P<num>\d+)) \\h </w:instrText>'
+    r'<w:instrText xml:space="preserve"> PAGEREF (?P<anchor>(?:punchitem|visit)\d+) \\h </w:instrText>'
     r'<w:fldChar w:fldCharType="end"/></w:r>',
     re.S,
 )
@@ -61,14 +61,18 @@ def convert(docx, outdir):
 
 
 def page_map(pdf_path):
-    """display number -> 1-based page of the item's heading, from the PDF text."""
+    """display number -> 1-based page of the item's heading, from the PDF text.
+
+    The contents entries read like headings ("Item 46.  Title") and run over onto
+    pages that do not say "Table of Contents", so the scan starts at the first
+    page that carries an item body.
+    """
     import pymupdf
     doc = pymupdf.open(pdf_path)
     pages = {}
-    for i in range(doc.page_count):
+    first = next((i for i in range(doc.page_count) if "Item Description" in doc[i].get_text()), doc.page_count)
+    for i in range(first, doc.page_count):
         text = doc[i].get_text()
-        if "Table of Contents" in text:
-            continue
         for m in HEADING_RE.finditer(text):
             n = int(m.group(1))
             line_end = text.find("\n", m.end())
@@ -81,14 +85,28 @@ def page_map(pdf_path):
     return pages, total
 
 
+def anchor_pages(xml, pages):
+    """bookmark name -> page: items by their number, a visit title by the item that follows it."""
+    out, waiting = {}, []
+    for name in re.findall(r'<w:bookmarkStart[^>]*w:name="((?:punchitem|visit)\d+)"', xml):
+        if name.startswith("visit"):
+            waiting.append(name)
+            continue
+        page = pages.get(int(name[len("punchitem"):]))
+        for a in waiting + [name]:
+            out[a] = page
+        waiting = []
+    return out
+
+
 def patch_docx(src, dst, pages):
     """Copy src to dst with each TOC PAGEREF given a cached result run."""
-    filled, missing = 0, []
+    filled, missing, where = 0, [], {}
 
     def repl(m):
         nonlocal filled
-        n = int(m.group("num"))
-        page = pages.get(n)
+        n = m.group("anchor")
+        page = where.get(n)
         if page is None:
             missing.append(n)
             return m.group(0)
@@ -107,6 +125,7 @@ def patch_docx(src, dst, pages):
             data = zin.read(info.filename)
             if info.filename == "word/document.xml":
                 xml = data.decode("utf-8")
+                where = anchor_pages(xml, pages)
                 xml = FIELD_RE.sub(repl, xml)
                 data = xml.encode("utf-8")
             zout.writestr(info, data)
@@ -155,7 +174,7 @@ def main():
             shutil.rmtree(scratch, ignore_errors=True)
 
     print(f"items located : {len(pages)} headings across {total} pages")
-    print(f"TOC numbers   : {filled} filled" + (f", {len(missing)} not found for items {missing}" if missing else ""))
+    print(f"TOC numbers   : {filled} filled" + (f", {len(missing)} not found for {', '.join(missing)}" if missing else ""))
     print(f"wrote         : {out}")
     print("This is a CONVENIENCE copy: pagination and page numbers are LibreOffice's. The reviewer's "
           "Word export is the issued document. Deliver it only if the user asked (package.py --pdf).")

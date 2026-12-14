@@ -32,9 +32,11 @@ try {
     if (-not $resp) { exit 0 }
     if ($resp -notmatch $script:EgressSignature) { exit 0 }
 
+    $ctx = Get-EgressContext
+    if ($payload.PSObject.Properties['agent_id'] -and $payload.agent_id) { $ctx = Get-WorkerEgressContext ([string]$payload.tool_name) }
     $out = @{ hookSpecificOutput = @{
         hookEventName     = 'PostToolUse'
-        additionalContext = (Get-EgressContext)
+        additionalContext = $ctx
     } }
     Write-HookOutput (ConvertTo-Json -InputObject $out -Compress -Depth 8)
 } catch {

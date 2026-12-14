@@ -1,6 +1,6 @@
 {
   "name": "eplus-rfis-submittals",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Draft spec-backed RFI and submittal responses, review submittals against a project's drawings, bulletins and specs, map how a topic connects across the EPLUS knowledge base, and stamp PDFs with the firm's Bluebeam review stamps.",
   "keywords": [
     "rfi",
@@ -9,8 +9,5 @@
     "bluebeam",
     "stamping"
   ],
-  "author": {
-    "name": "Victor Ortega",
-    "email": "victor.ortega@eplusadvisors.com"
-  }
+  "author": {"name": "Engineering Plus"}
 }

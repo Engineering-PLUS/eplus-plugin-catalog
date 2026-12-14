@@ -1,5 +1,5 @@
 {
-  "_about": "Client-level facts that hold across every report for this client. Read at intake from the project folder, confirmed in the one intake question, written back by package.py at delivery. Per-report facts (PlanGrid project, building, walk date, issuance date, scope) are never stored here.",
+  "_about": "Client-level facts that hold across every report for this client. Read by prefill_config.py from the project folder or the newest package there, changed with update_report.py --set, carried inside the package. Per-report facts (PlanGrid project, building, walk date, issuance date, scope) are never stored here.",
   "client_display_name": "",
   "site_address": [],
   "ep_project_no": "",

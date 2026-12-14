@@ -61,6 +61,11 @@ clips_present() {
         "$BUILD/sheet_clip_dims_jpg.json" 2>/dev/null
 }
 
+cut_clips() {
+    "$PY" scripts/extract_sheet_clips.py "$TASK_REPORT" "$BUILD/sheet_clips_jpg" \
+        --items-from data/items.json --dims-out "$BUILD/sheet_clip_dims_jpg.json"
+}
+
 if [ -n "${RENDER_ONLY:-}" ]; then
     echo "==> render only (RENDER_ONLY=1): skipping consolidate, photos and sheet clips"
     [ -f data/items.json ] || { echo "ERROR: data/items.json missing; run the full pipeline first." >&2; exit 1; }
@@ -76,8 +81,15 @@ if [ -n "${RENDER_ONLY:-}" ]; then
     # while the items are drafted) is cut here, so the first render has the clips.
     if ! clips_present && [ -n "${TASK_REPORT:-}" ] && [ -f "$TASK_REPORT" ]; then
         echo "==> sheet clips: $TASK_REPORT arrived after the data steps; cutting them now"
-        "$PY" scripts/extract_sheet_clips.py "$TASK_REPORT" "$BUILD/sheet_clips_jpg" \
-            --items-from data/items.json --dims-out "$BUILD/sheet_clip_dims_jpg.json"
+        said=$(cut_clips 2>&1) && failed="" || failed=1
+        echo "$said"
+        if [ -n "$failed" ] && clips_present; then
+            echo "WARNING: not every drawing could be cut from $(basename "$TASK_REPORT"): $(tail -n 1 <<< "$said")"
+        elif [ -n "$failed" ]; then
+            # A damaged file must not hold up every later change; off the record, the finish list asks for another one.
+            echo "WARNING: no drawing could be cut from $(basename "$TASK_REPORT") (damaged or only partly downloaded?); the report is rendered without drawings"
+            TASK_REPORT=""
+        fi
     fi
 else
 
@@ -92,8 +104,9 @@ if [ -z "${PULL:-}" ] && [ -f ../plangrid_pull/tasks.json ]; then
     PULL=../plangrid_pull
 fi
 if [ -z "${PULL:-}" ]; then
-    PULL=$(find .. -maxdepth 2 -name tasks.json -not -path '*/delta_*' -not -path '*/plangrid_mcp/*' 2>/dev/null \
-           | head -1 | xargs -r dirname)
+    # -printf, not xargs dirname: a pull folder's name may hold spaces or an apostrophe
+    PULL=$(find .. -maxdepth 2 -name tasks.json -not -path '*/delta_*' -not -path '*/plangrid_mcp/*' -printf '%h\n' 2>/dev/null \
+           | head -1)
 fi
 if [ -z "${TASK_REPORT:-}" ]; then
     TASK_REPORT=$(find_task_report)
@@ -148,11 +161,16 @@ echo "==> 2/5 normalise photos"
 # --- 3. sheet clips --------------------------------------------------------
 echo "==> 3/5 sheet clips"
 if [ -n "${TASK_REPORT:-}" ] && [ -f "$TASK_REPORT" ]; then
-    "$PY" scripts/extract_sheet_clips.py "$TASK_REPORT" "$BUILD/sheet_clips_jpg" \
-        --items-from data/items.json --dims-out "$BUILD/sheet_clip_dims_jpg.json"
+    if ! cut_clips; then
+        clips_present && exit 1   # two pins with one drawing: never guess which is wrong
+        # A damaged file must not stop the report; off the record, the finish list asks for another one.
+        echo "WARNING: no drawing could be cut from $(basename "$TASK_REPORT") (damaged or only partly downloaded?); the report is built without drawings"
+        TASK_REPORT=""
+        [ -f "$BUILD/sheet_clip_dims_jpg.json" ] || echo '{}' > "$BUILD/sheet_clip_dims_jpg.json"
+    fi
     # Fallback for older pulls or projects where PlanGrid's project record has no
     # address: prefill_config.py reads coverage.project first, then project.json.
-    if [ ! -f ../plangrid_mcp/project.json ]; then
+    if [ -n "$TASK_REPORT" ] && [ ! -f ../plangrid_mcp/project.json ]; then
         "$PY" scripts/task_report_to_pull.py "$TASK_REPORT" --header-only --out ../plangrid_mcp \
             || echo "    (Task Report header not read; the address stays [MISSING])"
     fi
@@ -175,15 +193,28 @@ if [ ! -f data/drafted_items.json ]; then
     "$PY" scripts/run_record.py --pull "${PULL:-}" --task-report "${TASK_REPORT:-}" || true
     exit 0
 fi
+# The file name is the project's, and prefill_config.py sets it. Rendering under the
+# template's "<PROJECT>-..." name used to pass every check and could be delivered.
+OUT=$("$PY" -c "import json,sys; print(json.load(open(sys.argv[1], encoding='utf-8')).get('output_filename') or '')" "$BUILD/report.config.json")
+case "$OUT" in
+    ""|*"<"*) echo "ERROR: report.config.json has no report file name yet (output_filename is '$OUT')." >&2
+              echo "       Run: $PY scripts/prefill_config.py --project-name \"<project>\", then render again." >&2
+              exit 1 ;;
+esac
 # Fails loudly on an em/en dash or a voice-rule violation.
 echo "==> 4/5 build master"
+# An edited review sheet nobody imported is moved aside before anything replaces it.
+"$PY" scripts/review_sheet.py keep "$BUILD"
 "$PY" scripts/build_master.py --items data/items.json \
     --drafted data/drafted_items.json -o "$BUILD/master_report_items.json"
+# The order and the added rows of an imported review sheet (data/review_sheet.json).
+"$PY" scripts/review_sheet.py apply "$BUILD"
 
 # --- 5. render -------------------------------------------------------------
 echo "==> 5/5 render"
+# A report or cover somebody edited in build/ since the last render is moved aside, never overwritten.
+"$PY" scripts/review_sheet.py aside "$BUILD"
 node scripts/gen_report.js "$BUILD"
-OUT=$("$PY" -c "import json;print(json.load(open('$BUILD/report.config.json', encoding='utf-8'))['output_filename'])")
 
 # The docx library emits every bookmark with the same numeric id, which makes
 # Word show "Error! Bookmark not defined." for all but the first TOC entry.
@@ -193,6 +224,8 @@ OUT=$("$PY" -c "import json;print(json.load(open('$BUILD/report.config.json', en
 # The cover: EPLUS's own coversheet with the facts filled in (cover_mode
 # template), <output>-Cover.docx beside the body. Never drawn in gen_report.js.
 "$PY" scripts/fill_cover.py "$BUILD"
+# fill_cover.py is the last to write: from here on, any change to the two files is a person's.
+"$PY" scripts/review_sheet.py rendered "$BUILD"
 
 echo "==> verify"
 # Captured as well as shown, so run_record.py can quote it verbatim.
@@ -222,4 +255,4 @@ echo "==> finish list"
 echo
 echo "==> done: $BUILD/$OUT"
 echo "    Open in Word. Page numbers populate on open (Ctrl+A then F9 to force)."
-echo "    Layout spot check (needs soffice): $PY scripts/render_preview.py $BUILD/$OUT --pages 1,4"
+echo "    Layout spot check (needs soffice): $PY scripts/render_preview.py $BUILD/$OUT --pages 3,4   (page 1 is blank, 2 the contents)"

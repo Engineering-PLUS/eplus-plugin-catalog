@@ -22,11 +22,11 @@ not to do with it:
 1. Say: "First I'll make you a getting-started page. I'll add everything we
    try today to it."
 2. In bash, from the outputs folder (your working folder), write the first card
-   and build the page. `S` is this skill's folder as bash sees it:
-   `/sessions/<session>/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-office-skills/skills/eplus-getting-started`
-   (`ls /sessions` gives `<session>`).
+   and build the page:
 
    ```bash
+   cd "$HOME/mnt/outputs"
+   S="$HOME/mnt/.local-plugins/marketplaces/eplus-claude-plugins/plugins/eplus-office-skills/skills/eplus-getting-started"
    cat > cheatsheet-cards.json <<'EOF'
    [{"title": "Your getting-started page", "what": "I can build pages and files for you to keep, print and share.", "try": ["Make me a page that tracks ...", "Turn this table into a dashboard"]}]
    EOF
@@ -35,7 +35,8 @@ not to do with it:
    ```
 
    Every card has three fields, and `try` is always a list with one prompt per
-   entry, never several prompts joined in one string. When demo 0 ran, its
+   entry, never several prompts joined in one string. The script stops and names
+   the card when one is malformed. When demo 0 ran, its
    "Your accounts" card goes first in the file, before this one. Without a
    name (demo 0 could not read the profile), leave `--name` out and write
    `Claude-Guide.html`. The / menu, the connectors and the help come from the
@@ -44,8 +45,8 @@ not to do with it:
    from your environment block plus `\Claude-Guide-<FirstName>.html` (the same
    way demo 0 presents the video). Say: "Here's your page. Open it and it
    opens in your web browser; keep that window next to this one while we go."
-4. Say: "It's yours to keep. The map in the middle shows everything I'm
-   connected to; click any of them to see its tools. Print it with the Print
+4. Say: "It's yours to keep. The map in the middle shows the connectors EPLUS
+   uses; click any of them to see its tools. Print it with the Print
    button at the top."
 5. Every later demo appends its card to `cheatsheet-cards.json` (one entry,
    same three fields). Do not rebuild the page after each demo; that happens

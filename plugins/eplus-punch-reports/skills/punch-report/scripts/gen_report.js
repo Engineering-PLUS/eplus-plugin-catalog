@@ -47,10 +47,18 @@
  * or
  *   "visit_sections": "by_date"
  * puts a Heading 1 section title on the page of the first item of each visit
- * (by_date derives the breaks from date_recorded changes and titles them
- * "Site Visit N, MM/DD/YYYY"). Section titles are Heading 1 without item
+ * (by_date makes one section per date_recorded, numbers them in date order and
+ * titles them "Site Visit N, MM/DD/YYYY"; an item with no date stays in the
+ * section it stands in, and when the items of one date do not stand together
+ * there are no section titles, only a WARNING). Section titles are Heading 1 without item
  * numbering, so the TOC lists them and Word regenerates them with the items.
- * A break whose "before" names no item in the master fails the render.
+ * A break whose "before" names no item in the master fails the render. When two
+ * PlanGrid tasks share the number, it is the first one's; a uid names either.
+ *
+ * Every render also writes what it printed (text, notes, photos) to
+ * data/printed_wording.json and stamps the .docx with that record's id (custom
+ * property PunchRender), so import_reviewed_docx.py can tell what a reviewer
+ * changed in a returned copy from what was only reworded here since.
  *
  * GOTCHAS, all learned the hard way:
  *   - ImageRun.transformation.{width,height} are PIXELS while everything else is twips.
@@ -59,6 +67,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const {
   Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
   WidthType, BorderStyle, ShadingType, ImageRun, AlignmentType,
@@ -183,6 +192,20 @@ function run(text, opts = {}) {
   return new TextRun({ text, font: FONT, ...opts });
 }
 
+// A line break a person typed (Alt+Enter in the review sheet) stays a line break.
+const runLines = (text, opts = {}) => String(text || '').split('\n')
+  .map((line, i) => run(line, i ? { ...opts, break: 1 } : opts));
+
+// Pixel size of a JPEG, from its first SOF segment; null when it cannot be read.
+function jpegSize(buf) {
+  for (let i = 2; i + 9 < buf.length && buf[i] === 0xFF;) {
+    const m = buf[i + 1];
+    if (m >= 0xC0 && m <= 0xCF && ![0xC4, 0xC8, 0xCC].includes(m)) return [buf.readUInt16BE(i + 7), buf.readUInt16BE(i + 5)];
+    i += 2 + buf.readUInt16BE(i + 2);
+  }
+  return null;
+}
+
 function noBorders() {
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
   return { top: none, bottom: none, left: none, right: none };
@@ -197,7 +220,7 @@ function estimateTextHeightDXA(text, sizeHalfPt, widthDXA) {
   if (!text) return 0;
   const pt = sizeHalfPt / 2;
   const charsPerLine = Math.max(15, Math.floor((widthDXA / 20) / (0.5 * pt)));
-  const lines = Math.max(1, Math.ceil(String(text).length / charsPerLine));
+  const lines = String(text).split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / charsPerLine)), 0);
   return lines * Math.round(pt * 23);
 }
 
@@ -206,6 +229,10 @@ function sheetClipPathFor(item) {
   const pg = item.plangrid_ref.replace('#', '');
   return path.join(BUILD, 'sheet_clips_jpg', `item_${pg}.jpg`);
 }
+
+// Pixel size of the item's pin clip, or undefined when this run cut none for it. A clip
+// file with no dims entry is left over from an earlier extraction that still found the pin.
+const clipSize = (item) => clipDims[path.basename(sheetClipPathFor(item))] || clipDims[item.plangrid_ref.replace('#', '')];
 
 function metaRowsData(item) {
   // PlanGrid ref is NOT rendered here. It is internal traceability only.
@@ -219,8 +246,12 @@ function metaRowsData(item) {
   // With no clips there is no drawing either: the first row is the location
   // (a notes report's own words), unless the item does carry a sheet.
   if (item.blank) return [[NO_CLIPS ? 'Location' : 'Drawing Sheet', ''], ['Date Recorded', '']];
-  const shots = (item.photo_titles || []).map(fmtTimestamp).filter(Boolean).sort();
-  const recorded = item.date_recorded || (shots.length ? shots[0].split(' ')[0] : 'N/A');
+  // Only a real timestamp counts: a photo called IMG_0042 used to print its name as the date.
+  // A notes report with one walk date uses that date for the items that carry none.
+  const shots = (item.photo_titles || []).filter((t) => /^\d{8}_\d{6}/.test(t || '')).sort().map(fmtTimestamp);
+  const walk = NO_CLIPS && /^\d{4}-\d{2}-\d{2}$/.test(String(CFG.inspection_date || ''))
+    ? String(CFG.inspection_date).replace(/^(\d+)-(\d+)-(\d+)$/, '$2/$3/$1') : '';
+  const recorded = item.date_recorded || (shots.length ? shots[0].split(' ')[0] : '') || walk || 'N/A';
   const first = NO_CLIPS && !item.sheet_name
     ? ['Location', item.location || '']
     : ['Drawing Sheet', item.sheet_display || 'N/A'];
@@ -234,9 +265,8 @@ function metaTable(item) {
   let clipCellChildren;
   if (NO_CLIPS) {
     clipCellChildren = null;
-  } else if (fs.existsSync(clipPath)) {
-    const clipBase = path.basename(clipPath);
-    const [cw, ch] = clipDims[clipBase] || [800, 800];
+  } else if (clipSize(item) && fs.existsSync(clipPath)) {
+    const [cw, ch] = clipSize(item);
     const clipH = Math.round(CLIP_IMG_W * (ch / cw));
     clipCellChildren = [
       new Paragraph({
@@ -305,20 +335,27 @@ function photoCaption(item, idx) {
   return `Photo ${idx + 1}${stamp ? '  |  ' + stamp : ''}`;
 }
 
+const missingPhotos = [];                             // named at the end and on the finish list
 function photoCell(item, idx) {
   const base = path.basename(item.photo_paths[idx]);
   const file = path.join(PHOTO_DIR, base);
   const children = [];
   try {
+    // Fitted into the 3:4 slot, never stretched to it: a 933x700 landscape canvas
+    // used to be squeezed to about half its width.
+    const data = fs.readFileSync(file);
+    const [pw, ph] = jpegSize(data) || [700, 933];
+    const k = Math.min(PHOTO_W_DXA / pw, PHOTO_H_DXA / ph);
     children.push(new Paragraph({
       alignment: AlignmentType.CENTER,
       children: [imageRun({
         type: 'jpg',
-        data: fs.readFileSync(file),
-        transformation: { width: dxaToPx(PHOTO_W_DXA), height: dxaToPx(PHOTO_H_DXA) },
+        data,
+        transformation: { width: dxaToPx(Math.round(pw * k)), height: dxaToPx(Math.round(ph * k)) },
       })],
     }));
   } catch (e) {
+    missingPhotos.push(`${item.plangrid_ref} ${base}`);
     children.push(new Paragraph({ children: [run('[image unavailable]', { italics: true, size: 16 })] }));
   }
   children.push(new Paragraph({
@@ -389,8 +426,7 @@ function estimateOverheadDXA(item, opts = {}) {
 
   const textRows = metaRowsData(item)
     .reduce((s, [, v]) => s + estimateTextHeightDXA(String(v), 19, META_VALUE_W) + 100, 0);
-  const clipBase = path.basename(sheetClipPathFor(item));
-  const [cw, ch] = clipDims[clipBase] || [800, 800];
+  const [cw, ch] = clipSize(item) || [800, 800];
   const clipH = NO_CLIPS ? 0 : Math.round(CLIP_IMG_W * (ch / cw)) + 280;
   h += Math.max(textRows, clipH) + 100;
 
@@ -421,7 +457,7 @@ function bodyPara(text) {
   return new Paragraph({
     keepNext: true, keepLines: true,
     spacing: { after: 100 },
-    children: [run(text, { size: 20, color: DARKGREY })],
+    children: runLines(text, { size: 20, color: DARKGREY }),
   });
 }
 
@@ -454,7 +490,7 @@ function editorNoteBlock(lines) {
             spacing: { after: 30 },
             children: [
               run(`${label}: `, { bold: true, size: 18, color: ALERT_RED }),
-              run(text, { size: 18, color: ALERT_RED }),
+              ...runLines(text, { size: 18, color: ALERT_RED }),
             ],
           })),
         ],
@@ -469,6 +505,7 @@ function editorNoteBlock(lines) {
 // still matches the pull. The banner is red and unmistakable, like every other
 // editor-facing mark, because the reviewer decides whether it ships.
 const DELETED_BANNER = 'DELETED IN PLANGRID';
+const DELETED_TEXT = 'This pin is deleted or archived in PlanGrid and is retained here so the item numbering matches the pull. Reviewer decides whether it issues.';
 function deletedBanner() {
   return new Paragraph({
     keepNext: true,
@@ -477,7 +514,7 @@ function deletedBanner() {
     border: { left: { style: BorderStyle.SINGLE, size: 18, color: ALERT_RED, space: 4 } },
     children: [
       run(`${DELETED_BANNER}. `, { bold: true, size: 18, color: ALERT_RED }),
-      run('This pin is deleted or archived in PlanGrid and is retained here so the item numbering matches the pull. Reviewer decides whether it issues.', { size: 18, color: ALERT_RED }),
+      run(DELETED_TEXT, { size: 18, color: ALERT_RED }),
     ],
   });
 }
@@ -573,7 +610,9 @@ function itemSection(item, opts = {}) {
     // An item with no photos still gets one empty row. Pins logged without a
     // photo are the ones most likely to have one added by hand later, so the slot
     // has to be there to paste into.
-    children.push(n === 0 ? emptyPhotoRow() : photoTable(item, 0, firstCount));
+    // No room for a single row: no table at all, rather than one without rows.
+    if (n === 0) children.push(emptyPhotoRow());
+    else if (firstCount > 0) children.push(photoTable(item, 0, firstCount));
   }
 
   let idx = firstCount;
@@ -670,28 +709,51 @@ function bookmarkFor(item) {
 // dates build_master.py wrote. Either way the result is validated against the
 // master so a typo in the config fails the render instead of silently
 // rendering a flat report.
+// verify_report.py's visits_by_date() is the same rule; change both.
+const dayOf = (m) => {                              // YYYY-MM-DD; a row a reviewer added can hold anything
+  const d = String(m.date_recorded || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  return d && `${d[3]}-${d[1].padStart(2, '0')}-${d[2].padStart(2, '0')}`;
+};
+let datesMixed = false;
 function visitBreaks() {
+  // the item, not its number: two PlanGrid tasks can share one, and both would open the section
   const refOf = (m) => String(m.plangrid_ref).replace('#', '');
-  const refs = new Set(master.map(refOf));
   let breaks = [];
   if (Array.isArray(CFG.visit_breaks) && CFG.visit_breaks.length) {
-    breaks = CFG.visit_breaks.map((b, i) => ({
-      before: String(b.before).replace('#', ''),
-      title: b.title || `Site Visit ${i + 1}`,
-    }));
+    // verify_report.py's visits_by_breaks() is the same rule; change both. An item that left the report
+    // (dropped, merged, deleted in PlanGrid) hands its heading to the next one in number order; when the
+    // section after it starts there already, nothing is left of this one.
+    let items = [];
+    try { items = JSON.parse(fs.readFileSync(path.join(BUILD, '..', 'data', 'items.json'))); } catch (e) { /* not a workspace */ }
+    const all = CFG.visit_breaks.map((b, i) => {
+      const before = String(b.before).replace('#', '');
+      const item = master.find((m) => refOf(m) === before || m.uid === before);
+      const known = items.find((t) => String(t.number) === before || t.uid === before);
+      return { before, title: b.title || `Site Visit ${i + 1}`, item, n: item ? Number(refOf(item)) : known && known.number };
+    });
+    breaks = all.map((b) => {
+      if (b.item || b.n === undefined) return b;
+      const item = master.filter((m) => Number(refOf(m)) >= b.n).sort((x, y) => Number(refOf(x)) - Number(refOf(y)))[0];
+      const taken = !item || all.some((o) => o.item === item || (o.n > b.n && o.n <= Number(refOf(item))));
+      return taken ? null : { ...b, item };
+    }).filter(Boolean);
   } else if (CFG.visit_sections === 'by_date') {
-    let last = null, n = 0;
+    const runs = [];
     for (const m of master) {
-      const d = m.date_recorded || null;
-      if (d !== last) {
-        n += 1;
-        breaks.push({ before: refOf(m), title: `Site Visit ${n}, ${d || 'date not recorded'}` });
-        last = d;
-      }
+      const day = dayOf(m);
+      if (day && (!runs.length || runs[runs.length - 1].day !== day)) runs.push({ day, item: m });
     }
-    if (breaks.length < 2) breaks = [];      // one date is not a multi-visit report
+    const days = [...new Set(runs.map((r) => r.day))].sort();
+    // One visit under two headings would read as two visits that never took place.
+    datesMixed = runs.length > days.length;
+    if (days.length > 1 && !datesMixed) {    // one date is not a multi-visit report
+      breaks = runs.map(({ day, item }) => ({
+        before: refOf(item), item,
+        title: `Site Visit ${days.indexOf(day) + 1}, ${day.replace(/^(\d+)-(\d+)-(\d+)$/, '$2/$3/$1')}`,
+      }));
+    }
   }
-  const bad = breaks.filter(b => !refs.has(b.before)).map(b => b.before);
+  const bad = breaks.filter(b => !b.item).map(b => b.before);
   if (bad.length) {
     throw new Error(`visit_breaks: "before" names PlanGrid item(s) not in the master: ${bad.join(', ')}`);
   }
@@ -763,7 +825,7 @@ const tocInstr = () => importXml(`<w:r ${W_NS}><w:instrText xml:space="preserve"
 
 // One pass builds both the TOC's cached entries and the body, so a visit
 // heading always appears in both places or neither.
-const breakBefore = (item) => VISIT_BREAKS.findIndex(b => b.before === String(item.plangrid_ref).replace('#', ''));
+const breakBefore = (item) => VISIT_BREAKS.findIndex(b => b.item === item);
 
 cover.push(new Paragraph({ spacing: { after: 0 }, children: [fldChar('begin'), tocInstr(), fldChar('separate')] }));
 const body = [];
@@ -870,7 +932,43 @@ const footer = new Footer({
   })],
 });
 
+// ------------------------------------------------------------------ what this render printed
+// The photos are the ones really placed: a missing one is not a photo the reviewer deleted.
+// Everything else on the page a reviewer can type over goes along (the table above the
+// description, the captions, the visit titles), so a change there is seen when the file comes back.
+const lost = new Set(missingPhotos);
+const md5 = (data) => crypto.createHash('md5').update(data).digest('hex');
+const printedItems = master.map((m) => ({
+  ref: String(m.plangrid_ref), uid: m.uid || null, title: m.title || '', description: m.description || '',
+  corrective_action: m.corrective_action || '', editor_note: m.editor_note || '', precedent_note: m.precedent_note || '',
+  head: [...metaRowsData(m), ...(m.deleted_in_plangrid ? [['', `${DELETED_BANNER}. ${DELETED_TEXT}`]] : [])],
+  captions: m.photo_paths.map((p, i) => photoCaption(m, i)),
+  photos: m.photo_paths.map((p) => path.basename(p)).filter((p) => !lost.has(`${m.plangrid_ref} ${p}`)).map((p) => p.replace(/\.jpg$/i, '')),
+  clip: !NO_CLIPS && clipSize(m) && fs.existsSync(sheetClipPathFor(m)) ? md5(fs.readFileSync(sheetClipPathFor(m))) : null,
+}));
+const printedVisits = VISIT_BREAKS.map((b) => b.title);
+// What stands around the items, as package.py's around_items() reads it: the lines before the first
+// item, the pictures there, the lines of the header and the footer, the pictures in the header.
+const printedAround = [['Table of Contents'], 0,
+  ['Technology System', 'Punch List', `${footerText}  •  Page  of`.replace(/\s+/g, ' ').trim()], 2];
+const RENDER_ID = md5(JSON.stringify([printedItems, printedVisits, printedAround]));
+function recordPrinted() {
+  const file = path.join(BUILD, '..', 'data', 'printed_wording.json');
+  if (!fs.existsSync(path.dirname(file))) return;      // not a workspace
+  let renders = [];
+  try { renders = JSON.parse(fs.readFileSync(file)).renders.filter((r) => r.id !== RENDER_ID || r.file !== path.basename(OUT)); } catch (e) { /* the first render */ }
+  const now = new Date();
+  const two = (n) => String(n).padStart(2, '0');
+  renders.push({
+    id: RENDER_ID, file: path.basename(OUT), items: printedItems, visits: printedVisits, around: printedAround,
+    at: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}:${two(now.getMinutes())}`,
+  });
+  fs.writeFileSync(`${file}.part`, `{"renders": [\n${renders.map((r) => JSON.stringify(r)).join(',\n')}\n]}\n`);
+  fs.renameSync(`${file}.part`, file);
+}
+
 const doc = new Document({
+  customProperties: [{ name: 'PunchRender', value: RENDER_ID }],
   features: { updateFields: true },     // prompts Word to update the TOC page numbers on open
   styles: {
     default: { document: { run: { font: FONT, color: DARKGREY, size: 21 } } },
@@ -940,6 +1038,7 @@ const doc = new Document({
 
 Packer.toBuffer(doc).then(async (buf) => {
   fs.writeFileSync(OUT, buf);
+  recordPrinted();
   console.log('wrote', OUT, (buf.length / 1048576).toFixed(1), 'MB', `(cover_mode=${COVER_MODE}${BLANK_FIRST_PAGE ? ', page 1 blank' : ''})`);
   const undetermined = master.filter(m => m.corrective_action.startsWith('N/A')).length;
   const deleted = master.filter(m => m.deleted_in_plangrid).length;
@@ -947,4 +1046,14 @@ Packer.toBuffer(doc).then(async (buf) => {
   console.log(`items=${master.length} precedent=${withPrecedent} editor_notes=${editorNoted} undetermined=${undetermined} photos=${totalPhotos}`
     + ` visit_sections=${VISIT_BREAKS.length} deleted_marked=${deleted}`
     + (undated ? ` DATE_RECORDED_MISSING=${undated}` : ''));
+  if (datesMixed) {
+    console.log("WARNING: no 'Site Visit' headings: the items of one date do not stand together, and a heading at every change of date would "
+      + 'state visits that never took place (the finish list has the order)');
+  }
+  if (missingPhotos.length) {
+    console.log(`WARNING: ${missingPhotos.length} photo(s) missing from thumbs_uniform/, '[image unavailable]' in their place: ${missingPhotos.join(', ')}`);
+  }
+}).catch((e) => {
+  console.error(`ERROR: could not write ${OUT}: ${e.message}`);
+  process.exit(1);
 });

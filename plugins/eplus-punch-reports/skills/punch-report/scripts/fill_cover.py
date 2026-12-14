@@ -267,13 +267,17 @@ def main():
                 xml, hits = fill(data.decode("utf-8"), spec, vals)
                 data = xml.encode("utf-8")
             zout.writestr(zipfile.ZipInfo(info.filename, info.date_time), data, zipfile.ZIP_DEFLATED)
-    os.replace(tmp, out)
 
     # Every field the template declares must have been found: a template edited
     # in Word so its sample text no longer matches would otherwise ship the old
-    # project's facts silently.
+    # project's facts silently. Checked before the file takes the cover's name, so
+    # a failed fill never replaces a good cover or leaves the sample facts in build/.
     wanted = set((spec.get("fields") or {}).keys()) | set(LABELS.values())
     lost = sorted(wanted - set(hits))
+    if lost:
+        os.remove(tmp)
+    else:
+        os.replace(tmp, out)
     print(f"cover        : {os.path.basename(out)}  (template {name}.docx, {date.today().isoformat()})")
     for k in ("eyebrow", "building", "client_line", "address_1", "address_2",
               "ep_project_no", "inspection_date", "issuance_date", "inspector"):
