@@ -1,63 +1,96 @@
 # eplus-rfis-submittals
 
-Teaches Claude the EPLUS RFI & Submittal processing workflow: deconstruct
-the request, delegate the spec lookup to a research subagent, and draft the
-response to the house format. It also opens an interactive map of how a topic
-connects across the knowledge base. The knowledge
-base holds 82,000+ pages of extracted AEC technical documents (Core & Shell
-specs, program-specific documentation, product submittals, historical RFIs
-and submitted responses, and TIA/NEC codebooks) and is reached through the
-`rfi-knowledge-hub` connector, which the desktop bootstrap config delivers as
-a **managed connector** — this plugin ships no server definition and no
-credential.
+Teaches Claude the EPLUS RFI & Submittal processing workflow: get the request
+(attached, pasted, or pulled from the CA tracker by number), delegate the
+lookup to a research subagent, and draft the response to the house format.
+The lookup has two parts: what the specifications and code books **require**,
+and what EPLUS **answered before** on the same topic. It also opens an
+interactive map of how a topic connects across the knowledge base.
+
+Two **managed connectors** from the desktop bootstrap config carry the data.
+This plugin ships no server definition and no credential.
+
+| Connector | Holds | Used for |
+|---|---|---|
+| `codebook-knowledge-hub` (named `rfi-knowledge-hub` until the rename) | Specifications and code books | Requirement text and citations |
+| `ca-tracker` | The RFIs and submittals EPLUS has worked on in Procore and Autodesk ACC, with the responses as submitted and the text of the attached files | Past EPLUS responses, quoted word for word; the item being answered |
 
 ## Contents
 
 | Component | Path | Purpose |
 |-----------|------|---------|
 | Manifest  | [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) | Plugin identity and metadata |
-| Skill     | [`skills/rfi/SKILL.md`](skills/rfi/SKILL.md) | Doctrine: deconstruct -> delegate research -> draft in the chat, adapted to each user through memory |
-| Reference | [`skills/rfi/reference/tools.md`](skills/rfi/reference/tools.md) | The knowledge base behind the connector, and the exact signatures and parameter rules for its tools |
+| Skill     | [`skills/rfi/SKILL.md`](skills/rfi/SKILL.md) | Doctrine: get the request -> delegate research -> draft in the chat, adapted to each user through memory |
+| Reference | [`skills/rfi/reference/tools.md`](skills/rfi/reference/tools.md) | What each connector holds, and the exact signatures and parameter rules for its tools |
 | Reference | [`skills/rfi/reference/map.md`](skills/rfi/reference/map.md) | The interactive knowledge-base map, loaded only when the user wants to see how a topic connects |
-| Reference | [`skills/rfi/reference/degraded.md`](skills/rfi/reference/degraded.md) | The PENDING VERIFICATION shell when the spec database cannot be reached |
+| Reference | [`skills/rfi/reference/degraded.md`](skills/rfi/reference/degraded.md) | What to deliver when the spec database or the CA tracker cannot be reached |
 | Skill     | [`skills/contract-document-review/SKILL.md`](skills/contract-document-review/SKILL.md) | Folder-based review of RFIs and submittals against the project's own drawings, bulletins and specs: one round of questions, governing-sheet register, delegation by building, citation cross-check, packaging (desktop app only) |
 | Skill     | [`skills/pdf-stamping/SKILL.md`](skills/pdf-stamping/SKILL.md) | Apply the firm's Bluebeam review stamps and the ENGINEERING PLUS COMMENTS box to a submittal, as live annotations (desktop app only) |
-| Agent     | [`agents/rfi-researcher.md`](agents/rfi-researcher.md) | Sonnet research subagent: runs every spec-database lookup in its own isolated context under a hard budget and returns a compact evidence brief |
+| Agent     | [`agents/rfi-researcher.md`](agents/rfi-researcher.md) | Sonnet research subagent: runs every spec-database and past-response lookup in its own isolated context under a hard budget and returns a compact evidence brief |
 | Hooks     | [`hooks/hooks.json`](hooks/hooks.json) | Export-log echo of the researcher's brief; a single PowerShell command with an `EPLUS_NO_*` escape hatch |
 | Scripts   | [`scripts/show-researcher-final.ps1`](scripts/show-researcher-final.ps1) | The hook body (Windows host, PowerShell 5.1, ASCII, always exit 0) |
 
 ## Research delegation
 
-The main conversation never calls the four read tools itself. Step 2 of the
-`rfi` skill composes a 200–300 token input (RFI id, project, CSI section, the
-question in one sentence, extracted nouns, any named authority, spec version,
-mode) and hands it to `rfi-researcher`, which runs on Sonnet in an isolated
-context. The agent works under a hard budget — at most 3 discovery queries,
-4 direct corpus reads, 10 local file operations — and returns a brief of at
-most 400 words with fixed headings: `Status` (grounded | keyword-miss |
-degraded), `Findings`, `Verbatim clauses` (each confirmed with `read_source`
-and cited by path, version, and offset), `Queries run`, `Next step`. Only the
-brief enters the main thread; the multi-thousand-token reports stay in the
-subagent. The agent never drafts, never proposes a disposition, and cannot
-call `commit_approved_rfi` (it is in its `disallowedTools`).
+The main conversation never calls the spec database read tools or the
+past-response search itself. Step 2 of the `rfi` skill composes a 200–300
+token input (RFI id, project, CSI section, the question in one sentence,
+extracted nouns, any named authority, spec version, mode) and hands it to
+`rfi-researcher`, which runs on Sonnet in an isolated context under a hard
+budget:
+
+- spec database: at most 3 discovery queries and 4 direct reads;
+- CA tracker: at most 3 searches and 4 reads, plus one project and one item
+  lookup;
+- 10 local file operations.
+
+It returns a brief of at most 600 words with fixed lines and headings:
+`Status` for the spec database (grounded | keyword-miss | degraded | not-run),
+`Precedent` for the CA tracker (found | none | unavailable | not-run),
+`Findings`, `Verbatim clauses` (each confirmed with `read_source` and cited by
+path, version, and offset), `Past EPLUS responses` (each read with `get_item`
+or `read_attachment` and quoted exactly, with project, item number, date and
+author), `Queries run`, `Next step`. Only the brief enters the main thread.
+The agent never drafts, never proposes a disposition, and cannot call
+`commit_approved_rfi`, `trigger_sync` or `get_attachment_links` (they are in
+its `disallowedTools`).
+
+Modes: `determination` (both sources, the default), `precedent` (CA tracker
+only), `changed-between-versions` (spec database only).
 
 One RFI = one agent. Batches run one agent per RFI, at most three at a time,
 with drafting sequential in the main thread. If the spawn fails,
 the skill stops and tells the user rather than researching inline.
 
-## Historical responses
+## Past responses and precedent
 
-Manual and background response logging from chat (`commit_approved_rfi`) is
-retired. Submitted RFI and submittal responses are captured automatically by
-the CA tracker pipeline from Procore / ACC notification emails — only
-responses that were actually submitted, never drafts — so there is nothing
-for the user to log. Captured responses are published to:
+Submitted RFI and submittal responses reach the CA tracker on their own from
+Procore and Autodesk ACC, only once they are actually submitted, never as
+drafts. There is nothing for the user to log, and this plugin does not call
+`commit_approved_rfi`.
 
-- Hermes: `/home/azureuser/rfi_engine/responses/<Client>/<Project Alias>/<Submittals|RFIs>/<Number>/`,
-  with an `index.json` at the root nested the same way (the knowledge graph
-  ingests from there);
-- SharePoint: the `historical-ca-responses` library on the EPLUS CA site;
-- CA tracker: a "View response" link per item and a "Responses" sheet.
+How the plugin uses them:
+
+- **Quoted exactly.** The researcher reads the response text, or the comment
+  block on the stamped PDF, and copies it. A search snippet is never the
+  quote.
+- **Precedent, never the requirement.** Past responses sit in their own
+  Precedent section of the draft, apart from the spec citations, and are never
+  cited as what the specification requires.
+- **Ours only.** The search keeps responses EPLUS wrote and responses that
+  mention EPLUS; another firm's answer is not EPLUS precedent. A response
+  relayed by someone else is labelled as relayed.
+- **Same project in the response, other projects for the engineer.** A prior
+  answer on the same project or campus may be referenced in the response by
+  its RFI number. A prior answer on another project shapes the draft and is
+  shown to the user, but is not named in text that goes to the contractor
+  unless the user asks.
+- **Conflicts go to the user.** Where a past response disagrees with the
+  clauses, or two past responses disagree, the skill drafts from the clauses
+  and tells the user.
+
+The main thread can also pull the item being answered from the CA tracker by
+project and number, so the user does not have to attach it.
 
 ## Researcher hook
 
@@ -131,14 +164,18 @@ built from that file, so revisions rebuild rather than patch.
 
 ## Knowledge-base map
 
-`show_rfi_graph` opens an interactive graph inline in the chat (an MCP App;
-Claude Desktop and claude.ai render it, other hosts show only the text
-summary): the RFIs, submittals, code books and spec sections that mention a
-topic, how they connect, and the concepts they share. Claude never sees the
-graph, only counts, up to five top documents and the themes, and writes one to
-three sentences to orient the user. The `rfi` skill calls it from the main
-thread when the user wants to see, map or explore a topic, with a 1–3 word
-query; a written answer still goes through the researcher.
+`show_rfi_graph` (a spec database tool) opens an interactive graph inline in
+the chat (an MCP App; Claude Desktop and claude.ai render it, other hosts show
+only the text summary): the spec sections and code books that mention a topic,
+how they connect, and the concepts they share. Claude never sees the graph,
+only counts, up to five top documents and the themes, and writes one to three
+sentences to orient the user. The `rfi` skill calls it from the main thread
+when the user wants to see, map or explore a topic, with a 1–3 word query; a
+written answer still goes through the researcher.
+
+Past RFIs and submittals are no longer in the knowledge base, so the map no
+longer shows them once it has been rebuilt. "How did we answer this across
+projects" is the past-response search, not the map.
 
 The user explores on their own: clicking a document shows its project and the
 passages that mention the topic, "Expand neighbours" grows the graph in place,
@@ -148,11 +185,8 @@ the skill sends `rfi-researcher` on Haiku straight to that document.
 `rfi_graph_data` and `rfi_graph_expand` are the widget's own helpers
 (`visibility: ["app"]`), hidden from the model.
 
-The graph is built from the graphify snapshot of the corpus, so newly
-submitted responses captured automatically from Procore / ACC appear after
-ingestion and a rebuild (the server reloads it without a restart). Claude
-Desktop caches the widget: after a widget update, testers need a full quit
-and relaunch.
+Claude Desktop caches the widget: after a widget update, testers need a full
+quit and relaunch.
 
 ## Memory
 
@@ -195,56 +229,76 @@ rotated pages in the stamped copy, and saves atomically. Requires PyMuPDF and
 the desktop sandbox — **desktop app only**, and the stamps are controlled
 documents that must not be edited in place.
 
-## Connector tools (server name: `rfi-knowledge-hub`)
+## Connector tools
 
-1. `query_hermes_rfi(query: str, project_id: str = "default", csi_section: Optional[str] = None) -> str`
-   — dispatches a discovery search to the knowledge graph and returns a
-   synthesized context report. Researcher only.
-2. `list_sources(category=None, project=None, pattern=None, spec_version=None, max_results=100) -> ...`
-   — browses the corpus file listing (categories: codebooks,
-   specifications, rfis_historical, submittals, rfis_approved); returns
-   paths usable with `read_source`. Researcher only.
-3. `read_source(src, offset=0, max_chars=20000) -> ...`
-   — returns the verbatim text of one corpus document, with paging and
-   the file's spec `version`, for pulling exact clauses and verifying
-   excerpts before citing. Researcher only.
-4. `grep_corpus(pattern, category=None, project=None, spec_version=None, max_hits=20) -> ...`
-   — exact keyword/phrase/regex search across the raw corpus with
-   context lines, for locating a part number, spec clause, or RFI
-   number across all projects. Researcher only.
-5. `show_rfi_graph(query: str, project_id: Optional[str] = None) -> dict`
-   — opens the interactive knowledge-base map inline in the chat and returns
-   a short summary (status, counts, top documents, themes). Main thread only.
-6. `get_tracker_stats` and `download_tracker` — the CA tracker workbook's
-   freshness, and a 10-minute download link. Main thread only, and only when
-   the user asks about the tracker.
+Full signatures are in [`skills/rfi/reference/tools.md`](skills/rfi/reference/tools.md).
 
-The server's tool list grows over time; the skill does not depend on a count.
-`commit_approved_rfi` may still exist on the MCP server, but this plugin no
-longer calls it.
+**Spec database, server name `codebook-knowledge-hub`** (formerly
+`rfi-knowledge-hub`):
+
+1. `query_hermes_rfi(query, project_id="default", csi_section=None)` —
+   discovery search over the knowledge graph; returns a synthesized context
+   report. Researcher only.
+2. `list_sources(category=None, project=None, pattern=None, spec_version=None, max_results=100)`
+   — browses the corpus file listing (categories: codebooks, specifications).
+   Researcher only.
+3. `read_source(src, offset=0, max_chars=20000)` — the verbatim text of one
+   document, with paging and the file's spec `version`. Researcher only.
+4. `grep_corpus(pattern, category=None, project=None, spec_version=None, max_hits=20)`
+   — exact keyword/phrase/regex search across the raw corpus. Researcher only.
+5. `show_rfi_graph(query, project_id=None)` — opens the knowledge-base map.
+   Main thread only.
+
+`commit_approved_rfi`, `get_tracker_stats` and `download_tracker` may still
+exist on that server; this plugin calls none of them.
+
+**CA tracker, server name `ca-tracker`:**
+
+1. `search_responses(query, project=None, item_type=None, spec_section=None, eplus="any", match_in="any", state="All", ...)`
+   — text search over responses, questions and attached files. Researcher
+   only.
+2. `get_item(intake_key, view="full" | "responses", eplus_only=false)` — one
+   item; `view="responses"` returns the exact response texts. Researcher for
+   precedent, main thread for the item being answered.
+3. `read_attachment(intake_key, attachment_id, page_start=1, page_end=2)` —
+   the text and markup comments of one file, with the pages that carry EPLUS
+   text. Same callers.
+4. `list_projects`, `list_items`, `list_changes`, `server_info` — finding an
+   item and answering questions about the tracker. Main thread.
+5. `get_attachment_links` and `trigger_sync` — only when the user asks.
+
+The servers' tool lists grow over time; the skill does not depend on a count.
 
 ## Connector configuration
 
-The `rfi-knowledge-hub` server is delivered to every seat as a **managed
-connector** from the desktop bootstrap config. Nothing in this repository
-configures it: the plugin no longer ships a `.mcp.json`, and no endpoint,
-port, or token lives here. Two requirements on the bootstrap side:
+Both servers are delivered to every seat as **managed connectors** from the
+desktop bootstrap config. Nothing in this repository configures them: the
+plugin ships no `.mcp.json`, and no endpoint, port, or token lives here. Three
+requirements on the bootstrap side:
 
-- the server name must be exactly `rfi-knowledge-hub`, so the tool names the
-  skill and the agent allowlist rely on hold;
-- its `toolPolicy` should allow the read tools (`query_hermes_rfi`,
-  `list_sources`, `read_source`, `grep_corpus`, `show_rfi_graph`,
-  `get_tracker_stats`). Without it every call shows an approval card on
-  first use. `download_tracker` (it mints a public link) and the map's own
-  helpers stay unlisted.
+- the spec server's name must be exactly `codebook-knowledge-hub` (the old name
+  `rfi-knowledge-hub` is still accepted for one release), and the tracker
+  server's name exactly `ca-tracker`, so the tool names the skill and the
+  agent allowlist rely on hold. A connector added by hand under another name
+  works in the main thread but not in the researcher, whose tools are listed
+  by exact name;
+- the spec server's `toolPolicy` should allow `query_hermes_rfi`,
+  `list_sources`, `read_source`, `grep_corpus` and `show_rfi_graph`;
+- the tracker server's `toolPolicy` should allow `search_responses`,
+  `get_item`, `read_attachment`, `list_projects`, `list_items`,
+  `list_changes`, `server_info` and `get_skills`. Without it every call shows
+  an approval card on first use. `get_attachment_links` (it returns permanent
+  download links) and `trigger_sync` stay unlisted.
 
 ## Tool naming
 
-With the managed connector the tools appear as
-`mcp__rfi-knowledge-hub__<tool>`. The bundled form
-`mcp__plugin_eplus-rfis-submittals_rfi-knowledge-hub__<tool>` may reappear
-if the plugin is ever bundled again; the skill and the agent's allowlist
-tolerate both.
+With the managed connectors the tools appear as
+`mcp__codebook-knowledge-hub__<tool>` and `mcp__ca-tracker__<tool>`. The
+agent's allowlist and the skill also accept `mcp__rfi-knowledge-hub__<tool>`
+for seats that have not picked up the rename; that form is removed in the
+release after the rename is complete. The plugin-bundled form
+(`mcp__plugin_eplus-rfis-submittals_...`) is no longer listed: the plugin has
+not bundled a server since 2026-09.
 
 ## Versioning
 
@@ -253,6 +307,7 @@ should reach installed machines.
 
 ## Changelog
 
+- **0.6.0 (2026-12-14):** Precedent from the CA tracker. The researcher now looks up what EPLUS answered before (`ca-tracker`: `search_responses`, `get_item`, `read_attachment`) alongside the spec lookup, and quotes it word for word in a separate Precedent section. The spec connector is renamed `codebook-knowledge-hub` (the old name still works for one release). The item being answered can be pulled from the CA tracker by project and number. Removed: the tracker workbook tools and the plugin-bundled tool-name form.
 - **0.5.1 (2026-12-01):** Retired the manual response-logging step: submitted responses are captured automatically by the CA tracker pipeline.
 
 ## Installation
@@ -265,10 +320,12 @@ claude plugin install eplus-rfis-submittals@eplus-claude-plugins
 ```
 
 Verify: the skills list shows `rfi`, `contract-document-review` and `pdf-stamping`, the agent list shows
-`eplus-rfis-submittals:rfi-researcher`, and with the `rfi-knowledge-hub`
-connector active, asking Claude to "review this RFI and draft a response"
-delegates the lookup to the researcher instead of answering from memory, and
-"map everything we have on ductbanks" opens the knowledge-base map.
+`eplus-rfis-submittals:rfi-researcher`, and with the `codebook-knowledge-hub`
+and `ca-tracker` connectors active, asking Claude to "review this RFI and draft
+a response" delegates the lookup to the researcher instead of answering from
+memory, "have we answered this before" returns past EPLUS responses quoted
+exactly, and "map everything we have on ductbanks" opens the knowledge-base
+map.
 
 For stamping, in a desktop-app session with `pymupdf` installed (`$S` is the
 skill path given in the pdf-stamping skill's Setup):
