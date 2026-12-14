@@ -24,7 +24,7 @@ $script:EgressSignature = 'cowork-egress-blocked|not on the network allowlist|Re
 # connectors (asana, firecrawl, Microsoft 365, plaud-ai) stay out, and so does
 # Revit: its failures are mostly exceptions in the model's own scripts, and the
 # eplus-revit plugin has its own reporting route.
-$script:EplusServers = 'rfi-knowledge-hub|punch-knowledge-hub|plangrid|edrive|epu-video-library|' +
+$script:EplusServers = 'codebook-knowledge-hub|rfi-knowledge-hub|punch-knowledge-hub|plangrid|edrive|epu-video-library|' +
                        'OneNote-ToDo|ca-tracker|canvas|bluebeam-studio|Forma|Procore|text-to-speech|' +
                        'eplus-[A-Za-z0-9-]+'
 
